@@ -11,12 +11,12 @@ module Assignment
     , getTime
     ) where
 
-import Control.Applicative ((<|>))
+import Control.Applicative ((<|>), many)
 import Data.Maybe (listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (ParseError (UnexpectedString), Parser)
-import Parser (failed)
+import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -56,6 +56,28 @@ data SolverGoal = Satisfy
 --------------------------------------------------------------------------------
 -- Parser
 --------------------------------------------------------------------------------
+range :: Parser Domain
+range = do
+    lo <- int
+    _ <- string ".."
+    hi <- int
+    pure (Range lo hi)
+
+identifier :: Parser String
+identifier = do
+    first <- alpha
+    rest <- many (alpha <|> digit <|> is '_')
+    pure (first : rest)
+
+varDecl :: Parser Declaration
+varDecl = do
+    _ <- stringTok "var"
+    d <- tok range
+    _ <- charTok ':'
+    name <- identifier
+    _ <- charTok ';'
+    pure (VariableDeclaration name d)
+
 
 miniZincParser :: Parser ADT
 miniZincParser = failed (UnexpectedString "miniZincParser: not written yet")
