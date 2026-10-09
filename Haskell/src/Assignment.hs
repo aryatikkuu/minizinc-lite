@@ -17,7 +17,6 @@ import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (ParseError (UnexpectedString), Parser)
 import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok, char, satisfy)
-import GHC.JS.Make (decl)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -111,10 +110,12 @@ solve = do
 
 miniZincParser :: Parser ADT
 miniZincParser = do
-    d <- varDecl
-    c <- constraint
+    --reads zero or many var lines and result is a list
+    ds <- many varDecl 
+    --reads zero or many constraint lines and result is a list
+    cs <- many constraint
     s <- solve
-    pure (ADT [d] [c] s)
+    pure (ADT ds cs s)
 
 --------------------------------------------------------------------------------
 -- Solver
