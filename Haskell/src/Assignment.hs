@@ -16,7 +16,7 @@ import Data.Maybe (listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (ParseError (UnexpectedString), Parser)
-import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
+import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok, char)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -78,6 +78,18 @@ varDecl = do
     _ <- charTok ';'
     pure (VariableDeclaration name d)
 
+intLit :: Parser Expr
+intLit = do
+    n <- int
+    pure (IntLit n)
+
+varExpr :: Parser Expr
+varExpr = do
+    name <- identifier
+    pure (Var name)
+
+expr :: Parser Expr
+expr = intLit <|> varExpr
 
 miniZincParser :: Parser ADT
 miniZincParser = failed (UnexpectedString "miniZincParser: not written yet")
