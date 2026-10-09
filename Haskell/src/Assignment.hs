@@ -16,7 +16,8 @@ import Data.Maybe (listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (ParseError (UnexpectedString), Parser)
-import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok, char)
+import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok, char, satisfy)
+import GHC.JS.Make (decl)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -107,8 +108,13 @@ solve = do
     _ <- charTok ';'
     pure Satisfy
 
+
 miniZincParser :: Parser ADT
-miniZincParser = failed (UnexpectedString "miniZincParser: not written yet")
+miniZincParser = do
+    d <- varDecl
+    c <- constraint
+    s <- solve
+    pure (ADT [d] [c] s)
 
 --------------------------------------------------------------------------------
 -- Solver
