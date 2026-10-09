@@ -100,6 +100,13 @@ constraint = do
     _ <- charTok ';'
     pure (Compare OpEq a b)
 
+solve :: Parser SolverGoal
+solve = do
+    _ <- stringTok "solve"
+    _ <- stringTok "satisfy"
+    _ <- charTok ';'
+    pure Satisfy
+
 miniZincParser :: Parser ADT
 miniZincParser = failed (UnexpectedString "miniZincParser: not written yet")
 
