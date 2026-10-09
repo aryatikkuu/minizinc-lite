@@ -91,6 +91,15 @@ varExpr = do
 expr :: Parser Expr
 expr = intLit <|> varExpr
 
+constraint :: Parser Constraint
+constraint = do
+    _ <- stringTok "constraint"
+    a <- tok varExpr
+    _ <- charTok '='
+    b <- intLit
+    _ <- charTok ';'
+    pure (Compare OpEq a b)
+
 miniZincParser :: Parser ADT
 miniZincParser = failed (UnexpectedString "miniZincParser: not written yet")
 
