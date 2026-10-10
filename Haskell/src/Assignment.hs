@@ -16,7 +16,7 @@ import Data.Maybe (listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (ParseError (UnexpectedString), Parser)
-import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok, char, satisfy)
+import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -111,18 +111,26 @@ add = do
     pure (Add a b)
     
 
-solve :: Parser SolverGoal
-solve = do
-    _ <- stringTok "solve"
-    _ <- stringTok "satisfy"
-    _ <- charTok ';'
-    pure Satisfy
-
 maximize :: Parser SolverGoal
 maximize = do
     _ <- stringTok "maximize"
     e <- add
     pure (Maximize e)
+
+satisfy :: Parser SolverGoal
+satisfy = do
+    _ <- stringTok "satisfy"
+    pure Satisfy
+
+goal :: Parser SolverGoal
+goal = satisfy <|> maximize
+
+solve :: Parser SolverGoal
+solve = do
+    _ <- stringTok "solve"
+    g <- goal
+    _ <- charTok ';'
+    pure g
 
 miniZincParser :: Parser ADT
 miniZincParser = do
