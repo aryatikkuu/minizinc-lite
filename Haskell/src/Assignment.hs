@@ -42,6 +42,7 @@ data Domain = Range Int Int
 data Expr
     = IntLit Int
     | Var Identifier
+    | Add Expr Expr
     deriving (Eq, Show)
 
 data CompareOperator = OpEq
@@ -50,7 +51,9 @@ data CompareOperator = OpEq
 data Constraint = Compare CompareOperator Expr Expr
     deriving (Eq, Show)
 
-data SolverGoal = Satisfy
+data SolverGoal 
+    = Satisfy 
+    | Maximize Expr
     deriving (Eq, Show)
 
 --------------------------------------------------------------------------------
@@ -100,6 +103,14 @@ constraint = do
     _ <- charTok ';'
     pure (Compare OpEq a b)
 
+add :: Parser Expr
+add = do
+    a <- tok expr
+    _ <- charTok '+'
+    b <- expr
+    pure (Add a b)
+    
+
 solve :: Parser SolverGoal
 solve = do
     _ <- stringTok "solve"
@@ -107,6 +118,11 @@ solve = do
     _ <- charTok ';'
     pure Satisfy
 
+maximize :: Parser SolverGoal
+maximize = do
+    _ <- stringTok "maximize"
+    e <- add
+    pure (Maximize e)
 
 miniZincParser :: Parser ADT
 miniZincParser = do
