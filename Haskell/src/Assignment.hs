@@ -18,6 +18,7 @@ import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 import Instances (ParseError (UnexpectedString), Parser)
 import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
 
+
 --------------------------------------------------------------------------------
 -- AST
 --------------------------------------------------------------------------------
@@ -148,14 +149,20 @@ miniZincParser = do
 type Binding = (Identifier, Int)
 
 data ConstraintProblem = ConstraintProblem
+    --constants (not used yet)
     { searchConstants :: [Binding]
+    --variables already picked
     , solvedVars :: [Binding]
+    --	variables still to pick a value for
     , remainingDeclarations :: [Declaration]
+    --	the rules to check
     , searchConstraints :: [Constraint]
+    --maximimise x + y
+    , searchGoal :: SolverGoal
     }
 
 solveProblem :: ADT -> Maybe [(String, Int)]
-solveProblem adt = listToMaybe (search problem)
+solveProblem adt = Just (snd (maximum (search problem)))
   where
     problem =
         ConstraintProblem
@@ -163,11 +170,17 @@ solveProblem adt = listToMaybe (search problem)
             , solvedVars = []
             , remainingDeclarations = declarations adt
             , searchConstraints = constraints adt
+            , searchGoal = solverGoal adt
             }
 
-search :: ConstraintProblem -> [[Binding]]
+score :: ConstraintProblem -> Maybe Int
+score p = case searchGoal p of
+    Satisfy -> Just 0
+    Maximize e -> evalExpr p e
+
+search :: ConstraintProblem -> [(Maybe Int, [Binding])]
 search p = case remainingDeclarations p of
-    [] -> if allSatisfied p then [reverse (solvedVars p)] else []
+    [] -> if allSatisfied p then [(score p, reverse (solvedVars p))] else []
     ConstantDeclaration name e : rest ->
         case evalExpr p e of
             Nothing -> []
@@ -191,6 +204,7 @@ domainValues p (Range lo hi) = [lo..hi]
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
 evalExpr p (IntLit n) = Just n
 evalExpr p (Var x) = lookup x (searchConstants p) <|> lookup x (solvedVars p)
+evalExpr p (Add a b) = (+) <$> evalExpr p a <*> evalExpr p b
 
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
 evalConstraint p (Compare op a b) = applyCompare op <$> evalExpr p a <*> evalExpr p b
