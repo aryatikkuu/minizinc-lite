@@ -162,7 +162,9 @@ data ConstraintProblem = ConstraintProblem
     }
 
 solveProblem :: ADT -> Maybe [(String, Int)]
-solveProblem adt = Just (snd (maximum (search problem)))
+solveProblem adt = if null (search problem)
+                        then Nothing
+                        else Just (snd (maximum (search problem)))
   where
     problem =
         ConstraintProblem
