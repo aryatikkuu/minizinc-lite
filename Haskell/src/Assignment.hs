@@ -62,10 +62,10 @@ data SolverGoal
 --------------------------------------------------------------------------------
 range :: Parser Domain
 range = do
-    lo <- int
+    low <- int
     _ <- string ".."
-    hi <- int
-    pure (Range lo hi)
+    high <- int
+    pure (Range low high)
 
 identifier :: Parser String
 identifier = do
@@ -76,16 +76,16 @@ identifier = do
 varDecl :: Parser Declaration
 varDecl = do
     _ <- stringTok "var"
-    d <- tok range
+    domain <- tok range
     _ <- charTok ':'
     name <- identifier
     _ <- charTok ';'
-    pure (VariableDeclaration name d)
+    pure (VariableDeclaration name domain)
 
 intLit :: Parser Expr
 intLit = do
-    n <- int
-    pure (IntLit n)
+    number <- int
+    pure (IntLit number)
 
 varExpr :: Parser Expr
 varExpr = do
@@ -98,25 +98,25 @@ expr = intLit <|> varExpr
 constraint :: Parser Constraint
 constraint = do
     _ <- stringTok "constraint"
-    a <- tok varExpr
+    left <- tok varExpr
     _ <- charTok '='
-    b <- intLit
+    right <- intLit
     _ <- charTok ';'
-    pure (Compare OpEq a b)
+    pure (Compare OpEq left right)
 
 add :: Parser Expr
 add = do
-    a <- tok expr
+    left <- tok expr
     _ <- charTok '+'
-    b <- expr
-    pure (Add a b)
+    right <- expr
+    pure (Add left right)
     
 
 maximize :: Parser SolverGoal
 maximize = do
     _ <- stringTok "maximize"
-    e <- add
-    pure (Maximize e)
+    expression <- add
+    pure (Maximize expression)
 
 satisfy :: Parser SolverGoal
 satisfy = do
@@ -129,18 +129,18 @@ goal = satisfy <|> maximize
 solve :: Parser SolverGoal
 solve = do
     _ <- stringTok "solve"
-    g <- goal
+    chosenGoal <- goal
     _ <- charTok ';'
-    pure g
+    pure chosenGoal
 
 miniZincParser :: Parser ADT
 miniZincParser = do
     --reads zero or many var lines and result is a list
-    ds <- many varDecl 
+    parsedDecls <- many varDecl
     --reads zero or many constraint lines and result is a list
-    cs <- many constraint
-    s <- solve
-    pure (ADT ds cs s)
+    parsedConstraints <- many constraint
+    parsedGoal <- solve
+    pure (ADT parsedDecls parsedConstraints parsedGoal)
 
 --------------------------------------------------------------------------------
 -- Solver
