@@ -60,12 +60,8 @@ data SolverGoal
 --------------------------------------------------------------------------------
 -- Parser
 --------------------------------------------------------------------------------
-range :: Parser Domain
-range = do
-    low <- int
-    _ <- string ".."
-    high <- int
-    pure (Range low high)
+
+-- Names and numbers
 
 identifier :: Parser String
 identifier = do
@@ -73,14 +69,14 @@ identifier = do
     rest <- many (alpha <|> digit <|> is '_')
     pure (first : rest)
 
-varDecl :: Parser Declaration
-varDecl = do
-    _ <- stringTok "var"
-    domain <- tok range
-    _ <- charTok ':'
-    name <- identifier
-    _ <- charTok ';'
-    pure (VariableDeclaration name domain)
+range :: Parser Domain
+range = do
+    low <- int
+    _ <- string ".."
+    high <- int
+    pure (Range low high)
+
+-- Expressions
 
 intLit :: Parser Expr
 intLit = IntLit <$> int
@@ -91,6 +87,26 @@ varExpr = Var <$> identifier
 expr :: Parser Expr
 expr = intLit <|> varExpr
 
+add :: Parser Expr
+add = do
+    left <- tok expr
+    _ <- charTok '+'
+    right <- expr
+    pure (Add left right)
+
+-- Declarations
+
+varDecl :: Parser Declaration
+varDecl = do
+    _ <- stringTok "var"
+    domain <- tok range
+    _ <- charTok ':'
+    name <- identifier
+    _ <- charTok ';'
+    pure (VariableDeclaration name domain)
+
+-- Constraints
+
 constraint :: Parser Constraint
 constraint = do
     _ <- stringTok "constraint"
@@ -100,24 +116,18 @@ constraint = do
     _ <- charTok ';'
     pure (Compare OpEq left right)
 
-add :: Parser Expr
-add = do
-    left <- tok expr
-    _ <- charTok '+'
-    right <- expr
-    pure (Add left right)
-    
+-- Solve goal
+
+satisfy :: Parser SolverGoal
+satisfy = do
+    _ <- stringTok "satisfy"
+    pure Satisfy
 
 maximize :: Parser SolverGoal
 maximize = do
     _ <- stringTok "maximize"
     expression <- add
     pure (Maximize expression)
-
-satisfy :: Parser SolverGoal
-satisfy = do
-    _ <- stringTok "satisfy"
-    pure Satisfy
 
 goal :: Parser SolverGoal
 goal = satisfy <|> maximize
@@ -128,6 +138,8 @@ solve = do
     chosenGoal <- goal
     _ <- charTok ';'
     pure chosenGoal
+
+-- Whole program
 
 miniZincParser :: Parser ADT
 miniZincParser = do
