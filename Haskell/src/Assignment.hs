@@ -83,14 +83,10 @@ varDecl = do
     pure (VariableDeclaration name domain)
 
 intLit :: Parser Expr
-intLit = do
-    number <- int
-    pure (IntLit number)
+intLit = IntLit <$> int
 
 varExpr :: Parser Expr
-varExpr = do
-    name <- identifier
-    pure (Var name)
+varExpr = Var <$> identifier
 
 expr :: Parser Expr
 expr = intLit <|> varExpr
