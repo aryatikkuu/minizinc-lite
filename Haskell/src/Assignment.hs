@@ -63,12 +63,14 @@ data SolverGoal
 
 -- Names and numbers
 
+-- e.g. "wa", "x_1"
 identifier :: Parser String
 identifier = do
     first <- alpha
     rest <- many (alpha <|> digit <|> is '_')
     pure (first : rest)
 
+-- "1..3"
 range :: Parser Domain
 range = do
     low <- int
@@ -78,15 +80,19 @@ range = do
 
 -- Expressions
 
+-- "2"
 intLit :: Parser Expr
 intLit = IntLit <$> int
 
+-- "x"
 varExpr :: Parser Expr
 varExpr = Var <$> identifier
 
+-- number or variable
 expr :: Parser Expr
 expr = intLit <|> varExpr
 
+-- "x + y"
 add :: Parser Expr
 add = do
     left <- tok expr
@@ -96,6 +102,7 @@ add = do
 
 -- Declarations
 
+-- "var 1..3: x;"
 varDecl :: Parser Declaration
 varDecl = do
     _ <- stringTok "var"
@@ -107,6 +114,7 @@ varDecl = do
 
 -- Constraints
 
+-- "constraint x = 2;"
 constraint :: Parser Constraint
 constraint = do
     _ <- stringTok "constraint"
@@ -118,11 +126,13 @@ constraint = do
 
 -- Solve goal
 
+-- any valid answer
 satisfy :: Parser SolverGoal
 satisfy = do
     _ <- stringTok "satisfy"
     pure Satisfy
 
+-- "maximize x + y"
 maximize :: Parser SolverGoal
 maximize = do
     _ <- stringTok "maximize"
@@ -132,6 +142,7 @@ maximize = do
 goal :: Parser SolverGoal
 goal = satisfy <|> maximize
 
+-- "solve satisfy;"
 solve :: Parser SolverGoal
 solve = do
     _ <- stringTok "solve"
@@ -141,11 +152,11 @@ solve = do
 
 -- Whole program
 
+-- vars, then constraints, then solve
 miniZincParser :: Parser ADT
 miniZincParser = do
-    --reads zero or many var lines and result is a list
+    -- many = zero or more
     parsedDecls <- many varDecl
-    --reads zero or many constraint lines and result is a list
     parsedConstraints <- many constraint
     parsedGoal <- solve
     pure (ADT parsedDecls parsedConstraints parsedGoal)
@@ -157,18 +168,19 @@ miniZincParser = do
 type Binding = (Identifier, Int)
 
 data ConstraintProblem = ConstraintProblem
-    --constants (not used yet)
+    -- constants (not used yet)
     { searchConstants :: [Binding]
-    --variables already picked
+    -- picked so far
     , solvedVars :: [Binding]
-    --	variables still to pick a value for
+    -- still to pick
     , remainingDeclarations :: [Declaration]
-    --	the rules to check
+    -- the rules to check
     , searchConstraints :: [Constraint]
-    --maximimise x + y
+    -- satisfy or maximize
     , searchGoal :: SolverGoal
     }
 
+-- first answer (satisfy) or best answer (maximize)
 solveProblem :: ADT -> Maybe [(String, Int)]
 solveProblem adt = case solverGoal adt of
     Satisfy -> listToMaybe (map snd (search problem))
@@ -185,11 +197,13 @@ solveProblem adt = case solverGoal adt of
             , searchGoal = solverGoal adt
             }
 
+-- value to maximize (0 for satisfy)
 score :: ConstraintProblem -> Maybe Int
 score p = case searchGoal p of
     Satisfy -> Just 0
     Maximize e -> evalExpr p e
 
+-- try every value for each variable, keep valid answers
 search :: ConstraintProblem -> [(Maybe Int, [Binding])]
 search p = case remainingDeclarations p of
     [] -> if allSatisfied p then [(score p, reverse (solvedVars p))] else []
@@ -210,20 +224,25 @@ search p = case remainingDeclarations p of
                 , solvedVars = (name, v) : solvedVars p
                 }
 
+-- Range 1 3 -> [1,2,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
 domainValues p (Range lo hi) = [lo..hi]
 
+-- Nothing if a variable has no value yet
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
 evalExpr p (IntLit n) = Just n
 evalExpr p (Var x) = lookup x (searchConstants p) <|> lookup x (solvedVars p)
 evalExpr p (Add a b) = (+) <$> evalExpr p a <*> evalExpr p b
 
+-- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
-evalConstraint p (Compare op a b) = applyCompare op <$> evalExpr p a <*> evalExpr p b
+evalConstraint p (Compare op a b) =
+    applyCompare op <$> evalExpr p a <*> evalExpr p b
 
 applyCompare :: CompareOperator -> Int -> Int -> Bool
 applyCompare OpEq = (==)
 
+-- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
 allSatisfied p = all ((== Just True) . evalConstraint p) (searchConstraints p)
 
