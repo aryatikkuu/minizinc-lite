@@ -19,6 +19,7 @@ import Instances (ParseError (UnexpectedString), Parser)
 import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
 
 
+
 --------------------------------------------------------------------------------
 -- AST
 --------------------------------------------------------------------------------
@@ -37,7 +38,7 @@ data Declaration
     | VariableDeclaration Identifier Domain
     deriving (Eq, Show)
 
-data Domain = Range Int Int
+data Domain = Range Expr Expr
     deriving (Eq, Show)
 
 data Expr
@@ -73,9 +74,9 @@ identifier = do
 -- "1..3"
 range :: Parser Domain
 range = do
-    low <- int
+    low <- expr
     _ <- string ".."
-    high <- int
+    high <- expr
     pure (Range low high)
 
 -- Expressions
@@ -249,7 +250,10 @@ search p = case remainingDeclarations p of
 
 -- Range 1 3 -> [1,2,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
-domainValues p (Range lo hi) = [lo..hi]
+domainValues p (Range lo hi) = 
+    case (evalExpr p lo, evalExpr p hi) of
+        (Just low, Just high) -> [low .. high]
+        _ -> []
 
 -- Nothing if a variable has no value yet
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
