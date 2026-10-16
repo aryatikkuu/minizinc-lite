@@ -46,7 +46,7 @@ data Expr
     | Add Expr Expr
     deriving (Eq, Show)
 
-data CompareOperator = OpEq
+data CompareOperator = OpEq | OpNotEq
     deriving (Eq, Show)
 
 data Constraint = Compare CompareOperator Expr Expr
@@ -115,14 +115,27 @@ varDecl = do
 -- Constraints
 
 -- "constraint x = 2;"
-constraint :: Parser Constraint
-constraint = do
+constraint1 :: Parser Constraint
+constraint1 = do
     _ <- stringTok "constraint"
     left <- tok varExpr
     _ <- charTok '='
     right <- intLit
     _ <- charTok ';'
     pure (Compare OpEq left right)
+
+
+-- "constraint wa != nt;"
+constraint2 :: Parser Constraint
+constraint2 = do
+    _ <- stringTok "constraint"
+    left <- tok varExpr
+    _ <- stringTok "!="
+    right <- varExpr
+    _ <- charTok ';'
+    pure (Compare OpNotEq left right)
+
+
 
 -- Solve goal
 
@@ -157,7 +170,7 @@ miniZincParser :: Parser ADT
 miniZincParser = do
     -- many = zero or more
     parsedDecls <- many varDecl
-    parsedConstraints <- many constraint
+    parsedConstraints <- many (constraint1 <|> constraint2)
     parsedGoal <- solve
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
@@ -241,6 +254,7 @@ evalConstraint p (Compare op a b) =
 
 applyCompare :: CompareOperator -> Int -> Int -> Bool
 applyCompare OpEq = (==)
+applyCompare OpNotEq = (/=)
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
