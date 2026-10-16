@@ -112,6 +112,16 @@ varDecl = do
     _ <- charTok ';'
     pure (VariableDeclaration name domain)
 
+constDecl :: Parser Declaration
+constDecl = do
+    _ <- stringTok "int"
+    _ <- charTok ':'
+    name <- tok identifier
+    _ <- charTok '='
+    value <- intLit
+    _ <- charTok ';'
+    pure (ConstantDeclaration name value)
+
 -- Constraints
 
 -- "constraint x = 2;"
@@ -169,7 +179,7 @@ solve = do
 miniZincParser :: Parser ADT
 miniZincParser = do
     -- many = zero or more
-    parsedDecls <- many varDecl
+    parsedDecls <- many (varDecl <|> constDecl)
     parsedConstraints <- many (constraint1 <|> constraint2)
     parsedGoal <- solve
     pure (ADT parsedDecls parsedConstraints parsedGoal)
