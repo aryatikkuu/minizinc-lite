@@ -52,7 +52,7 @@ exampleModel :: ADT
 exampleModel =
     ADT
         { declarations =
-            [VariableDeclaration "x" (Range 1 3)]
+            [VariableDeclaration "x" (Range (IntLit 1) (IntLit 3))]
         , constraints = [Compare OpEq (Var "x") (IntLit 2)]
         , solverGoal = Satisfy
         }
