@@ -114,6 +114,9 @@ multiply = do
     right <- tok expr
     pure (BinOp Times left right)
 
+anyExpr :: Parser Expr
+anyExpr = add <|> multiply <|> expr
+
 -- Declarations
 
 -- "var 1..3: x;"
@@ -166,9 +169,9 @@ compareOp = opEq <|> opNotEq <|> opLessEq
 constraint :: Parser Constraint
 constraint = do
     _ <- stringTok "constraint"
-    left <- tok expr
+    left <- tok anyExpr
     operator <- compareOp
-    right <- tok expr
+    right <- tok anyExpr
     _ <- charTok ';'
     pure (Compare operator left right)
 
@@ -186,7 +189,7 @@ satisfy = do
 maximize :: Parser SolverGoal
 maximize = do
     _ <- stringTok "maximize"
-    expression <- add
+    expression <- anyExpr
     pure (Maximize expression)
 
 goal :: Parser SolverGoal
