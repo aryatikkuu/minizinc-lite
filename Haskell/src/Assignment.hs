@@ -101,10 +101,18 @@ expr = intLit <|> varExpr
 -- "x + y"
 add :: Parser Expr
 add = do
-    left <- tok expr
+    left <- tok (multiply <|> expr)
     _ <- charTok '+'
-    right <- expr
+    right <- tok (multiply <|> expr)
     pure (BinOp Plus left right)
+
+--250*b
+multiply :: Parser Expr
+multiply = do
+    left <- tok expr
+    _ <- charTok '*'
+    right <- tok expr
+    pure (BinOp Times left right)
 
 -- Declarations
 
