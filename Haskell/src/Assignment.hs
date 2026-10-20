@@ -44,10 +44,10 @@ data Domain = Range Expr Expr
 data Expr
     = IntLit Int
     | Var Identifier
-    | Add Expr Expr
+    | BinOp Operator Expr Expr
     deriving (Eq, Show)
 
-data CompareOperator = OpEq | OpNotEq
+data CompareOperator = OpEq | OpNotEq | OpLessEq
     deriving (Eq, Show)
 
 data Constraint = Compare CompareOperator Expr Expr
@@ -56,6 +56,11 @@ data Constraint = Compare CompareOperator Expr Expr
 data SolverGoal 
     = Satisfy 
     | Maximize Expr
+    deriving (Eq, Show)
+
+data Operator
+    = Plus
+    | Times 
     deriving (Eq, Show)
 
 --------------------------------------------------------------------------------
@@ -99,7 +104,7 @@ add = do
     left <- tok expr
     _ <- charTok '+'
     right <- expr
-    pure (Add left right)
+    pure (BinOp Plus left right)
 
 -- Declarations
 
@@ -113,6 +118,7 @@ varDecl = do
     _ <- charTok ';'
     pure (VariableDeclaration name domain)
 
+-- "int: nc = 3;"
 constDecl :: Parser Declaration
 constDecl = do
     _ <- stringTok "int"
@@ -125,26 +131,38 @@ constDecl = do
 
 -- Constraints
 
--- "constraint x = 2;"
-constraint1 :: Parser Constraint
-constraint1 = do
-    _ <- stringTok "constraint"
-    left <- tok varExpr
+-- "="
+opEq :: Parser CompareOperator
+opEq = do
     _ <- charTok '='
-    right <- intLit
-    _ <- charTok ';'
-    pure (Compare OpEq left right)
+    pure OpEq
 
-
--- "constraint wa != nt;"
-constraint2 :: Parser Constraint
-constraint2 = do
-    _ <- stringTok "constraint"
-    left <- tok varExpr
+-- "!="
+opNotEq :: Parser CompareOperator
+opNotEq = do
     _ <- stringTok "!="
-    right <- varExpr
+    pure OpNotEq
+
+-- "<="
+opLessEq :: Parser CompareOperator
+opLessEq = do
+    _ <- stringTok "<="
+    pure OpLessEq
+
+-- one of =, !=, <=
+compareOp :: Parser CompareOperator
+compareOp = opEq <|> opNotEq <|> opLessEq
+
+
+-- "constraint x = 2;"
+constraint :: Parser Constraint
+constraint = do
+    _ <- stringTok "constraint"
+    left <- tok expr
+    operator <- compareOp
+    right <- tok expr
     _ <- charTok ';'
-    pure (Compare OpNotEq left right)
+    pure (Compare operator left right)
 
 
 
@@ -181,7 +199,7 @@ miniZincParser :: Parser ADT
 miniZincParser = do
     -- many = zero or more
     parsedDecls <- many (varDecl <|> constDecl)
-    parsedConstraints <- many (constraint1 <|> constraint2)
+    parsedConstraints <- many constraint
     parsedGoal <- solve
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
@@ -259,16 +277,23 @@ domainValues p (Range lo hi) =
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
 evalExpr p (IntLit n) = Just n
 evalExpr p (Var x) = lookup x (searchConstants p) <|> lookup x (solvedVars p)
-evalExpr p (Add a b) = (+) <$> evalExpr p a <*> evalExpr p b
+evalExpr p (BinOp op a b) = applyOp op <$> evalExpr p a <*> evalExpr p b
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
 evalConstraint p (Compare op a b) =
     applyCompare op <$> evalExpr p a <*> evalExpr p b
 
+-- OpEq -> (==), OpNotEq -> (/=), OpLessEq -> (<=)
 applyCompare :: CompareOperator -> Int -> Int -> Bool
 applyCompare OpEq = (==)
 applyCompare OpNotEq = (/=)
+applyCompare OpLessEq = (<=)
+
+-- Plus -> (+), Times -> (*)
+applyOp :: Operator -> Int -> Int -> Int
+applyOp Plus = (+)
+applyOp Times = (*)
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
