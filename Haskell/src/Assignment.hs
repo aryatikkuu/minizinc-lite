@@ -49,8 +49,14 @@ data Expr
     = IntLit Int
     | Var Identifier
     | BinOp Operator Expr Expr
-    | Macro Aggregate [Expr]
+    | Macro Aggregate Items
     | Index Identifier Expr
+    deriving (Eq, Show)
+
+-- what goes inside a macro
+data Items
+    = Listed [Expr] -- [x, y, z]
+    | WholeArray Identifier -- q
     deriving (Eq, Show)
 
 data Operator
@@ -78,7 +84,7 @@ data CompareOperator
 
 data Constraint
     = Compare CompareOperator Expr Expr
-    | AllDifferent [Expr]
+    | AllDifferent Items
     | All [Constraint]
     | Any [Constraint]
     deriving (Eq, Show)
@@ -158,6 +164,10 @@ listExpr = do
     _ <- charTok ']'
     pure inside
 
+-- "[x, y, z]" or an array name "q"
+macroItems :: Parser Items
+macroItems = (Listed <$> listExpr) <|> (WholeArray <$> identifier)
+
 -- read some text, give back a value, e.g. symbol "+" Plus
 symbol :: String -> a -> Parser a
 symbol text value = do
@@ -185,7 +195,7 @@ macro :: Parser Expr
 macro = do
     name <- aggregate
     _ <- charTok '('
-    items <- listExpr
+    items <- macroItems
     _ <- charTok ')'
     pure (Macro name items)
 
@@ -288,7 +298,7 @@ allDifferent :: Parser Constraint
 allDifferent = do
     _ <- stringTok "allDifferent"
     _ <- charTok '('
-    items <- listExpr
+    items <- macroItems
     _ <- charTok ')'
     pure (AllDifferent items)
 
@@ -390,6 +400,8 @@ data ConstraintProblem = ConstraintProblem
     , remainingDeclarations :: [Declaration]
     -- the rules to check
     , searchConstraints :: [Constraint]
+    -- length of each array, e.g. ("q", 8)
+    , arrayLengths :: [Binding]
     -- satisfy, maximize or minimize
     , searchGoal :: SolverGoal
     }
@@ -412,6 +424,7 @@ solveProblem adt = case solverGoal adt of
             , solvedVars = []
             , remainingDeclarations = declarations adt
             , searchConstraints = constraints adt
+            , arrayLengths = []
             , searchGoal = solverGoal adt
             }
 
@@ -459,7 +472,8 @@ search p = case remainingDeclarations p of
             Just n ->
                 let elements = map makeVar [1..n]
                     makeVar i = VariableDeclaration (elementName name i) dom
-                in search p { remainingDeclarations = elements ++ rest }
+                in search p { remainingDeclarations = elements ++ rest
+                            , arrayLengths = (name, n) : arrayLengths p }
 
 -- Range 1 3 -> [1,2,3], Set [1,3] -> [1,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
@@ -480,7 +494,7 @@ evalExpr p (BinOp op a b) = do
 
 -- work out every item, then sum/min/max them
 evalExpr p (Macro agg items) = do
-    nums <- traverse (evalExpr p) items
+    nums <- evalItems p items
     guard (agg == Sum || not (null nums))
     pure (applyAggregate agg nums)
 -- "q[i]": work out i, then look up "q[i]"
@@ -488,13 +502,25 @@ evalExpr p (Index name index) = do
     i <- evalExpr p index
     evalExpr p (Var (elementName name i))
 
+-- work out every item into a number
+evalItems :: ConstraintProblem -> Items -> Maybe [Int]
+-- "[x, y, z]"
+evalItems p (Listed exprs) = traverse (evalExpr p) exprs
+-- "q": look up its length, then work out q[1] .. q[n]
+evalItems p (WholeArray name) = do
+    n <- lookup name (arrayLengths p)
+    traverse (evalExpr p) (map element [1 .. n])
+  where
+    -- i -> q[i]
+    element i = Index name (IntLit i)
+
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
 -- compare both sides
 evalConstraint p (Compare op a b) =
     applyCompare op <$> evalExpr p a <*> evalExpr p b
 -- work out every item, then check no repeats
-evalConstraint p (AllDifferent items) = allDiff <$> traverse (evalExpr p) items
+evalConstraint p (AllDifferent items) = allDiff <$> evalItems p items
 -- every rule must hold
 evalConstraint p (All rules) = and <$> traverse (evalConstraint p) rules
 -- at least one rule must hold
@@ -548,6 +574,7 @@ evalConst constants expression = evalExpr p expression
         , solvedVars = []
         , remainingDeclarations = []
         , searchConstraints = []
+        , arrayLengths = []
         , searchGoal = Satisfy
         }
 
