@@ -373,6 +373,7 @@ evalExpr p (BinOp op a b) = do
 -- work out every item, then sum/min/max them
 evalExpr p (Macro agg items) = do
     nums <- traverse (evalExpr p) items
+    guard (agg == Sum || not (null nums))
     pure (applyAggregate agg nums)
 
 -- does the rule hold?
