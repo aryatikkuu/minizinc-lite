@@ -186,14 +186,14 @@ varDecl = do
     _ <- charTok ';'
     pure (VariableDeclaration name domain)
 
--- "int: nc = 3;"
+-- "int: n = 2 * 3 - 1;"
 constDecl :: Parser Declaration
 constDecl = do
     _ <- stringTok "int"
     _ <- charTok ':'
     name <- tok identifier
     _ <- charTok '='
-    value <- intLit
+    value <- anyExpr
     _ <- charTok ';'
     pure (ConstantDeclaration name value)
 
