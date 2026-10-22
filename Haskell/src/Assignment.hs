@@ -18,8 +18,6 @@ import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 import Instances (ParseError (UnexpectedString), Parser)
 import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
 
-
-
 --------------------------------------------------------------------------------
 -- AST
 --------------------------------------------------------------------------------
@@ -61,6 +59,7 @@ data SolverGoal
 data Operator
     = Plus
     | Times 
+    | Minus
     deriving (Eq, Show)
 
 --------------------------------------------------------------------------------
@@ -98,15 +97,39 @@ varExpr = Var <$> identifier
 expr :: Parser Expr
 expr = intLit <|> varExpr
 
--- "x + y"
-add :: Parser Expr
-add = do
-    left <- tok (multiply <|> expr)
+-- "+"
+opPlus :: Parser Operator
+opPlus = do
     _ <- charTok '+'
-    right <- tok (multiply <|> expr)
-    pure (BinOp Plus left right)
+    pure Plus
 
---250*b
+-- "-"
+opMinus :: Parser Operator
+opMinus = do
+    _ <- charTok '-'
+    pure Minus
+
+-- + or -
+additiveOp :: Parser Operator
+additiveOp = opPlus <|> opMinus
+
+-- "+ 2" or "- x"
+addPart :: Parser (Operator, Expr)
+addPart = do
+    operator <- tok additiveOp
+    value <- tok (multiply <|> expr)
+    pure (operator, value)
+
+-- "1 + 2 - 3"
+additive :: Parser Expr
+additive = do
+    left <- tok (multiply <|> expr)
+    parts <- many addPart
+    pure (foldl combine left parts)
+  where
+    combine acc (operator, value) = BinOp operator acc value
+
+-- "250*b"
 multiply :: Parser Expr
 multiply = do
     left <- tok expr
@@ -114,8 +137,10 @@ multiply = do
     right <- tok expr
     pure (BinOp Times left right)
 
+-- any expression
 anyExpr :: Parser Expr
-anyExpr = add <|> multiply <|> expr
+anyExpr = additive
+
 
 -- Declarations
 
@@ -164,7 +189,6 @@ opLessEq = do
 compareOp :: Parser CompareOperator
 compareOp = opEq <|> opNotEq <|> opLessEq
 
-
 -- "constraint x = 2;"
 constraint :: Parser Constraint
 constraint = do
@@ -174,8 +198,6 @@ constraint = do
     right <- tok anyExpr
     _ <- charTok ';'
     pure (Compare operator left right)
-
-
 
 -- Solve goal
 
@@ -192,6 +214,7 @@ maximize = do
     expression <- anyExpr
     pure (Maximize expression)
 
+-- satisfy or maximize
 goal :: Parser SolverGoal
 goal = satisfy <|> maximize
 
@@ -221,7 +244,7 @@ miniZincParser = do
 type Binding = (Identifier, Int)
 
 data ConstraintProblem = ConstraintProblem
-    -- constants (not used yet)
+    -- constants and their values
     { searchConstants :: [Binding]
     -- picked so far
     , solvedVars :: [Binding]
@@ -301,10 +324,11 @@ applyCompare OpEq = (==)
 applyCompare OpNotEq = (/=)
 applyCompare OpLessEq = (<=)
 
--- Plus -> (+), Times -> (*)
+-- Plus -> (+), Times -> (*), Minus -> (-)
 applyOp :: Operator -> Int -> Int -> Int
 applyOp Plus = (+)
 applyOp Times = (*)
+applyOp Minus = (-)
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
