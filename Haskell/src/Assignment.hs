@@ -57,6 +57,7 @@ data Expr
 data Items
     = Listed [Expr] -- [x, y, z]
     | WholeArray Identifier -- q
+    | Generated Identifier Domain Expr -- (i in 1..n)(q[i] + i)
     deriving (Eq, Show)
 
 data Operator
@@ -164,9 +165,35 @@ listExpr = do
     _ <- charTok ']'
     pure inside
 
--- "[x, y, z]" or an array name "q"
+-- "( p )": p inside round brackets
+inParens :: Parser a -> Parser a
+inParens p = do
+    _ <- charTok '('
+    inside <- p
+    _ <- charTok ')'
+    pure inside
+
+-- "([x, y, z])", "(q)" or "(i in 1..n)(q[i] + i)"
 macroItems :: Parser Items
-macroItems = (Listed <$> listExpr) <|> (WholeArray <$> identifier)
+macroItems = generator <|> inParens (listed <|> wholeArray)
+  where
+    listed = Listed <$> listExpr
+    wholeArray = WholeArray <$> tok identifier
+
+-- "i in 1..n"
+loopPart :: Parser (Identifier, Domain)
+loopPart = do
+    name <- tok identifier
+    _ <- stringTok "in"
+    domain <- tok (range <|> set)
+    pure (name, domain)
+
+-- "(i in 1..n)(q[i] + i)": the loop, then the body
+generator :: Parser Items
+generator = do
+    (name, domain) <- inParens loopPart
+    body <- inParens anyExpr
+    pure (Generated name domain body)
 
 -- read some text, give back a value, e.g. symbol "+" Plus
 symbol :: String -> a -> Parser a
@@ -194,9 +221,7 @@ aggregate = symbol "sum" Sum <|> symbol "min" Min <|> symbol "max" Max
 macro :: Parser Expr
 macro = do
     name <- aggregate
-    _ <- charTok '('
     items <- macroItems
-    _ <- charTok ')'
     pure (Macro name items)
 
 -- values joined by operators, e.g. "1 + 2 - 3"
@@ -297,9 +322,7 @@ compareOp =
 allDifferent :: Parser Constraint
 allDifferent = do
     _ <- stringTok "allDifferent"
-    _ <- charTok '('
     items <- macroItems
-    _ <- charTok ')'
     pure (AllDifferent items)
 
 -- "all([x < y, y < z])" or "any([...])"
@@ -513,6 +536,14 @@ evalItems p (WholeArray name) = do
   where
     -- i -> q[i]
     element i = Index name (IntLit i)
+-- "(i in 1..3)(q[i] + i)" -> work out q[1] + 1, q[2] + 2, q[3] + 3
+evalItems p (Generated name domain body) =
+    traverse bodyAt (domainValues p domain)
+  where
+    -- the body when i is this value
+    bodyAt i = evalExpr (withLoopVar i) body
+    -- p, plus i as a constant
+    withLoopVar i = p { searchConstants = (name, i) : searchConstants p }
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
