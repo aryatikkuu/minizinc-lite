@@ -37,6 +37,7 @@ data ADT = ADT
 data Declaration
     = ConstantDeclaration Identifier Expr
     | VariableDeclaration Identifier Domain
+    | ArrayDeclaration Identifier Expr Domain
     deriving (Eq, Show)
 
 data Domain
@@ -103,9 +104,9 @@ identifier = do
 -- "1..3" or "-m..n"
 range :: Parser Domain
 range = do
-    low <- negative
+    low <- signed
     _ <- string ".."
-    high <- negative
+    high <- signed
     pure (Range low high)
 
 -- "{1, 3, 5}"
@@ -196,7 +197,7 @@ additive = chain multiply additiveOp
 
 -- "2 * x / 3"
 multiply :: Parser Expr
-multiply = chain negative multiplicativeOp
+multiply = chain signed multiplicativeOp
 
 -- "2 ^ 3 ^ 2" = 2 ^ (3 ^ 2)
 power :: Parser Expr
@@ -208,11 +209,11 @@ power = do
         pure (BinOp operator base exponential))
       <|> pure base
 
--- "-x" = 0 - x
-negative :: Parser Expr
-negative = (do
+-- a value with an optional minus: "-x" = 0 - x
+signed :: Parser Expr
+signed = (do
     _ <- charTok '-'
-    expression <- negative
+    expression <- signed
     pure (BinOp Minus (IntLit 0) expression))
   <|> power
 
@@ -231,6 +232,23 @@ varDecl = do
     name <- identifier
     _ <- charTok ';'
     pure (VariableDeclaration name domain)
+
+-- "array[1..n] of var 1..n: q;"
+arrayDecl :: Parser Declaration
+arrayDecl = do
+    _ <- stringTok "array"
+    _ <- charTok '['
+    _ <- charTok '1' -- must be a literal 1
+    _ <- stringTok ".."
+    len <- signed -- the length, e.g. 5 or n
+    _ <- charTok ']'
+    _ <- stringTok "of"
+    _ <- stringTok "var"
+    domain <- tok (range <|> set)
+    _ <- charTok ':'
+    name <- identifier
+    _ <- charTok ';'
+    pure (ArrayDeclaration name len domain)
 
 -- "int: n = 2 * 3 - 1;"
 constDecl :: Parser Declaration
@@ -336,7 +354,7 @@ miniZincParser :: Parser ADT
 miniZincParser = do
     _ <- spaces
     -- many = zero or more
-    parsedDecls <- many (varDecl <|> constDecl)
+    parsedDecls <- many (varDecl <|> constDecl <|> arrayDecl)
     parsedConstraints <- many constraint
     parsedGoal <- solve
     eof
@@ -394,6 +412,10 @@ score p = case searchGoal p of
     Maximize e -> evalExpr p e
     Minimize e -> evalExpr p e
 
+-- "q" and 2 -> "q[2]"
+elementName :: Identifier -> Int -> Identifier
+elementName name i = name ++ "[" ++ show i ++ "]"
+
 -- try every value for each variable, keep valid answers
 search :: ConstraintProblem -> [(Int, [Binding])]
 search p = case remainingDeclarations p of
@@ -402,6 +424,7 @@ search p = case remainingDeclarations p of
         Nothing -> []
         Just s ->
             if allSatisfied p then [(s, reverse (solvedVars p))] else []
+
     ConstantDeclaration name e : rest ->
         case evalExpr p e of
             Nothing -> []
@@ -411,12 +434,22 @@ search p = case remainingDeclarations p of
                         { remainingDeclarations = rest
                         , searchConstants = (name, v) : searchConstants p
                         }
+
     VariableDeclaration name dom : rest -> do
         v <- domainValues p dom
         let next = p { remainingDeclarations = rest
                      , solvedVars = (name, v) : solvedVars p }
         guard (noneBroken next)
         search next
+
+    -- array: swap it for q[1] .. q[n], then carry on
+    ArrayDeclaration name len dom : rest ->
+        case evalExpr p len of
+            Nothing -> []
+            Just n ->
+                let elements = map makeVar [1..n]
+                    makeVar i = VariableDeclaration (elementName name i) dom
+                in search p { remainingDeclarations = elements ++ rest }
 
 -- Range 1 3 -> [1,2,3], Set [1,3] -> [1,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
@@ -489,10 +522,11 @@ applyOp Power a b
 declName :: Declaration -> Identifier
 declName (ConstantDeclaration name _) = name
 declName (VariableDeclaration name _) = name
+declName (ArrayDeclaration name _ _) = name
 
--- work out expr using only the constants so far
+-- work out expression using only the constants so far
 evalConst :: [Binding] -> Expr -> Maybe Int
-evalConst constants expr = evalExpr p expr
+evalConst constants expression = evalExpr p expression
   where
     p = ConstraintProblem
         { searchConstants = constants
@@ -507,8 +541,8 @@ validDecls :: [Binding] -> [Declaration] -> Bool
 validDecls _ [] = True
 
 -- constant: its value must work out
-validDecls constants (ConstantDeclaration name expr : remaining) =
-    case evalConst constants expr of
+validDecls constants (ConstantDeclaration name expression : remaining) =
+    case evalConst constants expression of
         -- uses something not declared yet
         Nothing -> False
         -- remember it, keep going
@@ -525,6 +559,15 @@ validDecls constants
 -- set: already checked by the parser
 validDecls constants (VariableDeclaration _ (Set _) : remaining) =
     validDecls constants remaining
+
+-- array: length must work out and be at least 1
+validDecls constants (ArrayDeclaration name len domain : remaining) =
+    case evalConst constants len of
+        Just n -> n >= 1 && validDecls constants asVariable
+        Nothing -> False
+  where
+    -- check the domain like a normal var
+    asVariable = VariableDeclaration name domain : remaining
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
