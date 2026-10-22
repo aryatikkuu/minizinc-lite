@@ -15,8 +15,8 @@ import Control.Applicative ((<|>), many)
 import Data.Maybe (listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
-import Instances (ParseError (UnexpectedString), Parser)
-import Parser (failed, int, string, digit, alpha, is, stringTok, tok, charTok)
+import Instances (Parser)
+import Parser (int, string, digit, alpha, is, stringTok, tok, charTok)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -45,21 +45,22 @@ data Expr
     | BinOp Operator Expr Expr
     deriving (Eq, Show)
 
+data Operator
+    = Plus
+    | Times
+    | Minus
+    | Divide
+    deriving (Eq, Show)
+
 data CompareOperator = OpEq | OpNotEq | OpLessEq
     deriving (Eq, Show)
 
 data Constraint = Compare CompareOperator Expr Expr
     deriving (Eq, Show)
 
-data SolverGoal 
-    = Satisfy 
+data SolverGoal
+    = Satisfy
     | Maximize Expr
-    deriving (Eq, Show)
-
-data Operator
-    = Plus
-    | Times 
-    | Minus
     deriving (Eq, Show)
 
 --------------------------------------------------------------------------------
@@ -93,31 +94,31 @@ intLit = IntLit <$> int
 varExpr :: Parser Expr
 varExpr = Var <$> identifier
 
--- number or variable
+-- number or variable or brackets
 expr :: Parser Expr
-expr = intLit <|> varExpr
+expr = intLit <|> varExpr <|> brackets
 
--- "+"
-opPlus :: Parser Operator
-opPlus = do
-    _ <- charTok '+'
-    pure Plus
+-- "(x + 2)"
+brackets :: Parser Expr
+brackets = do
+    _ <- charTok '('
+    inside <- anyExpr
+    _ <- charTok ')'
+    pure inside
 
--- "-"
-opMinus :: Parser Operator
-opMinus = do
-    _ <- charTok '-'
-    pure Minus
-
--- "*"
-opTimes :: Parser Operator
-opTimes = do
-    _ <- charTok '*'
-    pure Times
+-- read some text, give back a value, e.g. symbol "+" Plus
+symbol :: String -> a -> Parser a
+symbol text value = do
+    _ <- stringTok text
+    pure value
 
 -- + or -
 additiveOp :: Parser Operator
-additiveOp = opPlus <|> opMinus
+additiveOp = symbol "+" Plus <|> symbol "-" Minus
+
+-- * or /
+multiplicativeOp :: Parser Operator
+multiplicativeOp = symbol "*" Times <|> symbol "/" Divide
 
 -- values joined by operators, e.g. "1 + 2 - 3"
 chain :: Parser Expr -> Parser Operator -> Parser Expr
@@ -135,9 +136,9 @@ chain value operator = do
 additive :: Parser Expr
 additive = chain multiply additiveOp
 
--- "250*b"
+-- "2 * x / 3"
 multiply :: Parser Expr
-multiply = chain expr opTimes
+multiply = chain expr multiplicativeOp
 
 -- any expression
 anyExpr :: Parser Expr
@@ -169,27 +170,10 @@ constDecl = do
 
 -- Constraints
 
--- "="
-opEq :: Parser CompareOperator
-opEq = do
-    _ <- charTok '='
-    pure OpEq
-
--- "!="
-opNotEq :: Parser CompareOperator
-opNotEq = do
-    _ <- stringTok "!="
-    pure OpNotEq
-
--- "<="
-opLessEq :: Parser CompareOperator
-opLessEq = do
-    _ <- stringTok "<="
-    pure OpLessEq
-
 -- one of =, !=, <=
 compareOp :: Parser CompareOperator
-compareOp = opEq <|> opNotEq <|> opLessEq
+compareOp =
+    symbol "=" OpEq <|> symbol "!=" OpNotEq <|> symbol "<=" OpLessEq
 
 -- "constraint x = 2;"
 constraint :: Parser Constraint
@@ -203,12 +187,6 @@ constraint = do
 
 -- Solve goal
 
--- any valid answer
-satisfy :: Parser SolverGoal
-satisfy = do
-    _ <- stringTok "satisfy"
-    pure Satisfy
-
 -- "maximize x + y"
 maximize :: Parser SolverGoal
 maximize = do
@@ -218,7 +196,7 @@ maximize = do
 
 -- satisfy or maximize
 goal :: Parser SolverGoal
-goal = satisfy <|> maximize
+goal = symbol "satisfy" Satisfy <|> maximize
 
 -- "solve satisfy;"
 solve :: Parser SolverGoal
@@ -261,11 +239,12 @@ data ConstraintProblem = ConstraintProblem
 -- first answer (satisfy) or best answer (maximize)
 solveProblem :: ADT -> Maybe [(String, Int)]
 solveProblem adt = case solverGoal adt of
-    Satisfy -> listToMaybe (map snd (search problem))
-    Maximize _ -> if null (search problem)
+    Satisfy -> listToMaybe (map snd answers)
+    Maximize _ -> if null answers
                       then Nothing
-                      else Just (snd (maximum (search problem)))
+                      else Just (snd (maximum answers))
   where
+    answers = search problem
     problem =
         ConstraintProblem
             { searchConstants = []
@@ -304,16 +283,19 @@ search p = case remainingDeclarations p of
 
 -- Range 1 3 -> [1,2,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
-domainValues p (Range lo hi) = 
+domainValues p (Range lo hi) =
     case (evalExpr p lo, evalExpr p hi) of
         (Just low, Just high) -> [low .. high]
         _ -> []
 
--- Nothing if a variable has no value yet
+-- Nothing if a variable has no value yet, or dividing by 0
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
-evalExpr p (IntLit n) = Just n
+evalExpr _ (IntLit n) = Just n
 evalExpr p (Var x) = lookup x (searchConstants p) <|> lookup x (solvedVars p)
-evalExpr p (BinOp op a b) = applyOp op <$> evalExpr p a <*> evalExpr p b
+evalExpr p (BinOp op a b) = do
+    left <- evalExpr p a
+    right <- evalExpr p b
+    applyOp op left right
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
@@ -326,11 +308,13 @@ applyCompare OpEq = (==)
 applyCompare OpNotEq = (/=)
 applyCompare OpLessEq = (<=)
 
--- Plus -> (+), Times -> (*), Minus -> (-)
-applyOp :: Operator -> Int -> Int -> Int
-applyOp Plus = (+)
-applyOp Times = (*)
-applyOp Minus = (-)
+-- Plus +, Times *, Minus -, Divide div (Nothing if / 0)
+applyOp :: Operator -> Int -> Int -> Maybe Int
+applyOp Plus a b = Just (a + b)
+applyOp Times a b = Just (a * b)
+applyOp Minus a b = Just (a - b)
+applyOp Divide _ 0 = Nothing
+applyOp Divide a b = Just (a `div` b)
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
