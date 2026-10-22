@@ -53,7 +53,13 @@ data Operator
     | Power
     deriving (Eq, Show)
 
-data CompareOperator = OpEq | OpNotEq | OpLessEq
+data CompareOperator
+    = OpEq
+    | OpNotEq
+    | OpLessEq
+    | OpLess
+    | OpGreater
+    | OpGreaterEq
     deriving (Eq, Show)
 
 data Constraint = Compare CompareOperator Expr Expr
@@ -192,10 +198,15 @@ constDecl = do
 
 -- Constraints
 
--- one of =, !=, <=
+-- one of = != <= < >= >
 compareOp :: Parser CompareOperator
 compareOp =
-    symbol "=" OpEq <|> symbol "!=" OpNotEq <|> symbol "<=" OpLessEq
+    symbol "=" OpEq
+    <|> symbol "!=" OpNotEq
+    <|> symbol "<=" OpLessEq
+    <|> symbol "<" OpLess
+    <|> symbol ">=" OpGreaterEq
+    <|> symbol ">" OpGreater
 
 -- "constraint x = 2;"
 constraint :: Parser Constraint
@@ -324,11 +335,14 @@ evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
 evalConstraint p (Compare op a b) =
     applyCompare op <$> evalExpr p a <*> evalExpr p b
 
--- OpEq -> (==), OpNotEq -> (/=), OpLessEq -> (<=)
+-- turn each operator into its comparison
 applyCompare :: CompareOperator -> Int -> Int -> Bool
 applyCompare OpEq = (==)
 applyCompare OpNotEq = (/=)
 applyCompare OpLessEq = (<=)
+applyCompare OpLess = (<)
+applyCompare OpGreaterEq = (>=)
+applyCompare OpGreater = (>)
 
 -- + - * div ^ (Nothing if / 0 or negative power)
 applyOp :: Operator -> Int -> Int -> Maybe Int
