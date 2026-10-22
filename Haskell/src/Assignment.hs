@@ -22,6 +22,10 @@ import Parser
     , eof, spaces )
 import Control.Monad (guard)
 
+-- AI statement: I wrote this code and used 
+-- Claude (Anthropic) as a tutor when clueless.
+-- Parts marked "AI assisted" were written with its help.
+
 --------------------------------------------------------------------------------
 -- AST
 --------------------------------------------------------------------------------
@@ -54,6 +58,7 @@ data Expr
     | Index Identifier Expr
     deriving (Eq, Show)
 
+-- AI assisted (Claude)
 -- what goes inside a macro: numbers (Items Expr) or rules (Items Constraint)
 data Items a
     = Listed [a] -- [x, y, z]
@@ -154,6 +159,7 @@ expr = intLit <|> macro <|> indexExpr <|> varExpr <|> brackets
 brackets :: Parser Expr
 brackets = inParens anyExpr
 
+-- AI assisted (Claude)
 -- "( p )": p inside round brackets
 inParens :: Parser a -> Parser a
 inParens p = do
@@ -170,6 +176,7 @@ listOf p = do
     _ <- charTok ']'
     pure inside
 
+-- AI assisted (Claude)
 -- what goes in a macro's brackets, each item read with body:
 -- "([x, y, z])", "(q)" or "(i in 1..n)(q[i] + i)"
 macroItems :: Parser a -> Parser (Items a)
@@ -519,6 +526,7 @@ evalExpr p (Index name index) = do
     i <- evalExpr p index
     evalExpr p (Var (elementName name i))
 
+-- AI assisted (Claude)
 -- work out every item into a number
 evalItems :: ConstraintProblem -> Items Expr -> Maybe [Int]
 -- "q": look up its length, then work out q[1] .. q[n]
@@ -613,6 +621,7 @@ evalConst constants expression = evalExpr p expression
         , searchGoal = Satisfy
         }
 
+-- AI assisted (Claude)
 -- go through the declarations in order, remembering constants
 validDecls :: [Binding] -> [Declaration] -> Bool
 validDecls _ [] = True
@@ -654,6 +663,7 @@ exprOk names (BinOp _ a b) = exprOk names a && exprOk names b
 exprOk names (Macro _ items) = itemsOk exprOk names items
 exprOk names (Index name index) = name `elem` names && exprOk names index
 
+-- AI assisted (Claude)
 -- every name in a macro's items is declared, using ok on each item
 itemsOk :: ([Identifier] -> a -> Bool) -> [Identifier] -> Items a -> Bool
 itemsOk ok names (Listed items) = all (ok names) items
