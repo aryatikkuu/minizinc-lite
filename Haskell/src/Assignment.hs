@@ -39,7 +39,7 @@ data Declaration
     | VariableDeclaration Identifier Domain
     deriving (Eq, Show)
 
-data Domain 
+data Domain
     = Range Expr Expr
     | Set [Int]
     deriving (Eq, Show)
@@ -413,14 +413,13 @@ search p = case remainingDeclarations p of
         guard (noneBroken next)
         search next
 
--- Range 1 3 -> [1,2,3]
+-- Range 1 3 -> [1,2,3], Set [1,3] -> [1,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
 domainValues p (Range lo hi) =
     case (evalExpr p lo, evalExpr p hi) of
         (Just low, Just high) -> [low .. high]
         _ -> []
 domainValues _ (Set nums) = nums
-
 
 -- Nothing if a variable has no value yet, or dividing by 0
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
@@ -467,7 +466,6 @@ applyAggregate :: Aggregate -> [Int] -> Int
 applyAggregate Sum = sum
 applyAggregate Min = minimum
 applyAggregate Max = maximum
-
 
 -- + - * div ^ (Nothing if / 0 or negative power)
 applyOp :: Operator -> Int -> Int -> Maybe Int
