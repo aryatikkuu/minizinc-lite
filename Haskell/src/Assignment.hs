@@ -157,19 +157,7 @@ expr = intLit <|> macro <|> indexExpr <|> varExpr <|> brackets
 
 -- "(x + 2)"
 brackets :: Parser Expr
-brackets = do
-    _ <- charTok '('
-    inside <- anyExpr
-    _ <- charTok ')'
-    pure inside
-
--- "[x + 1, y, z]"
-listExpr :: Parser [Expr]
-listExpr = do
-    _ <- charTok '['
-    inside <- sepBy anyExpr commaTok -- gives a list
-    _ <- charTok ']'
-    pure inside
+brackets = inParens anyExpr
 
 -- "( p )": p inside round brackets
 inParens :: Parser a -> Parser a
@@ -179,11 +167,19 @@ inParens p = do
     _ <- charTok ')'
     pure inside
 
+-- "[a, b, c]": p separated by commas, inside square brackets
+listOf :: Parser a -> Parser [a]
+listOf p = do
+    _ <- charTok '['
+    inside <- sepBy p commaTok
+    _ <- charTok ']'
+    pure inside
+
 -- "([x, y, z])", "(q)" or "(i in 1..n)(q[i] + i)"
 macroItems :: Parser Items
 macroItems = generator <|> inParens (listed <|> wholeArray)
   where
-    listed = Listed <$> listExpr
+    listed = Listed <$> listOf anyExpr
     wholeArray = WholeArray <$> tok identifier
 
 -- "i in 1..n"
@@ -340,7 +336,7 @@ boolMacro = do
 
 -- "([x < y, y < z])" or "(i in 1..n)(q[i] > 1)"
 macroRules :: Parser Rules
-macroRules = ruleGenerator <|> inParens (ListedRules <$> listRule)
+macroRules = ruleGenerator <|> inParens (ListedRules <$> listOf rule)
 
 -- "(i in 1..n)(q[i] > 1)": the loop, then the rule
 ruleGenerator :: Parser Rules
@@ -348,14 +344,6 @@ ruleGenerator = do
     (name, domain) <- inParens loopPart
     body <- inParens rule
     pure (GeneratedRules name domain body)
-
--- "[x < y, y < z]"
-listRule :: Parser [Constraint]
-listRule = do
-    _ <- charTok '['
-    inside <- sepBy rule commaTok
-    _ <- charTok ']'
-    pure inside
 
 -- any rule, allDifferent first so it is not read as a variable
 rule :: Parser Constraint
