@@ -178,15 +178,6 @@ macro = do
     _ <- charTok ')'
     pure (Macro name items)
 
--- "allDifferent([x, y, z])"
-allDifferent :: Parser Constraint
-allDifferent = do
-    _ <- stringTok "allDifferent"
-    _ <- charTok '('
-    items <- listExpr
-    _ <- charTok ')'
-    pure (AllDifferent items)
-
 -- values joined by operators, e.g. "1 + 2 - 3"
 chain :: Parser Expr -> Parser Operator -> Parser Expr
 chain value operator = do
@@ -264,6 +255,15 @@ compareOp =
     <|> symbol ">=" OpGreaterEq
     <|> symbol ">" OpGreater
 
+-- "allDifferent([x, y, z])"
+allDifferent :: Parser Constraint
+allDifferent = do
+    _ <- stringTok "allDifferent"
+    _ <- charTok '('
+    items <- listExpr
+    _ <- charTok ')'
+    pure (AllDifferent items)
+
 -- "all([x < y, y < z])" or "any([...])"
 boolMacro :: Parser Constraint
 boolMacro = do
@@ -317,7 +317,7 @@ minimize = do
     expression <- anyExpr
     pure (Minimize expression)
 
--- satisfy or maximize
+-- satisfy, maximize or minimize
 goal :: Parser SolverGoal
 goal = symbol "satisfy" Satisfy <|> maximize <|> minimize
 
@@ -340,9 +340,11 @@ miniZincParser = do
     parsedConstraints <- many constraint
     parsedGoal <- solve
     eof
-    
+
     -- ranges valid, constants declared before use
     guard (validDecls [] parsedDecls)
+    -- no name declared twice
+    guard (allDiff (map declName parsedDecls))
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
 --------------------------------------------------------------------------------
@@ -360,11 +362,11 @@ data ConstraintProblem = ConstraintProblem
     , remainingDeclarations :: [Declaration]
     -- the rules to check
     , searchConstraints :: [Constraint]
-    -- satisfy or maximize
+    -- satisfy, maximize or minimize
     , searchGoal :: SolverGoal
     }
 
--- first answer (satisfy) or best answer (maximize)
+-- first answer (satisfy) or best answer (maximize, minimize)
 solveProblem :: ADT -> Maybe [(String, Int)]
 solveProblem adt = case solverGoal adt of
     Satisfy -> listToMaybe (map snd answers)
@@ -385,7 +387,7 @@ solveProblem adt = case solverGoal adt of
             , searchGoal = solverGoal adt
             }
 
--- value to maximize (0 for satisfy)
+-- value to maximize or minimize (0 for satisfy)
 score :: ConstraintProblem -> Maybe Int
 score p = case searchGoal p of
     Satisfy -> Just 0
@@ -424,7 +426,7 @@ domainValues p (Range lo hi) =
         _ -> []
 domainValues _ (Set nums) = nums
 
--- Nothing if a variable has no value yet, or dividing by 0
+-- Nothing if a name has no value yet, dividing by 0, or min/max of []
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
 evalExpr _ (IntLit n) = Just n
 evalExpr p (Var x) = lookup x (searchConstants p) <|> lookup x (solvedVars p)
@@ -451,7 +453,7 @@ evalConstraint p (All rules) = and <$> traverse (evalConstraint p) rules
 evalConstraint p (Any rules) = or <$> traverse (evalConstraint p) rules
 
 -- no repeats: x isn't in the rest, and the rest has no repeats
-allDiff :: [Int] -> Bool
+allDiff :: Eq a => [a] -> Bool
 allDiff [] = True
 allDiff (x : xs) = x `notElem` xs && allDiff xs
 
@@ -483,12 +485,17 @@ applyOp Power a b
 
 -- Validation
 
--- work out e using only the constants known so far
+-- the name being declared
+declName :: Declaration -> Identifier
+declName (ConstantDeclaration name _) = name
+declName (VariableDeclaration name _) = name
+
+-- work out e using only the constants so far
 evalConst :: [Binding] -> Expr -> Maybe Int
-evalConst known e = evalExpr p e
+evalConst constants e = evalExpr p e
   where
     p = ConstraintProblem
-        { searchConstants = known
+        { searchConstants = constants
         , solvedVars = []
         , remainingDeclarations = []
         , searchConstraints = []
@@ -498,21 +505,24 @@ evalConst known e = evalExpr p e
 -- go through the declarations in order, remembering constants
 validDecls :: [Binding] -> [Declaration] -> Bool
 validDecls _ [] = True
+
 -- constant: its value must work out
-validDecls known (ConstantDeclaration name e : rest) =
-    case evalConst known e of
+validDecls constants (ConstantDeclaration name e : rest) =
+    case evalConst constants e of
         -- uses something not declared yet
         Nothing -> False
         -- remember it, keep going
-        Just v -> validDecls ((name, v) : known) rest
+        Just v -> validDecls ((name, v) : constants) rest
+
 -- range: both ends must work out, and low <= high
-validDecls known (VariableDeclaration _ (Range lo hi) : rest) =
-    case (evalConst known lo, evalConst known hi) of
-        (Just low, Just high) -> low <= high && validDecls known rest
+validDecls constants (VariableDeclaration _ (Range lo hi) : rest) =
+    case (evalConst constants lo, evalConst constants hi) of
+        (Just low, Just high) -> low <= high && validDecls constants rest
         _ -> False
+
 -- set: already checked by the parser
-validDecls known (VariableDeclaration _ (Set _) : rest) =
-    validDecls known rest
+validDecls constants (VariableDeclaration _ (Set _) : rest) =
+    validDecls constants rest
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
