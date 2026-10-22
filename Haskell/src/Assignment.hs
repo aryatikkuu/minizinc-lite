@@ -86,8 +86,14 @@ data CompareOperator
 data Constraint
     = Compare CompareOperator Expr Expr
     | AllDifferent Items
-    | All [Constraint]
-    | Any [Constraint]
+    | All Rules
+    | Any Rules
+    deriving (Eq, Show)
+
+-- what goes inside all/any
+data Rules
+    = ListedRules [Constraint] -- [x < y, y < z]
+    | GeneratedRules Identifier Domain Constraint -- (i in 1..n)(q[i] > 1)
     deriving (Eq, Show)
 
 data SolverGoal
@@ -325,14 +331,23 @@ allDifferent = do
     items <- macroItems
     pure (AllDifferent items)
 
--- "all([x < y, y < z])" or "any([...])"
+-- "all([x < y, y < z])" or "any(i in 1..n)(q[i] > 1)"
 boolMacro :: Parser Constraint
 boolMacro = do
     name <- symbol "all" All <|> symbol "any" Any
-    _ <- charTok '('
-    rules <- listRule
-    _ <- charTok ')'
+    rules <- macroRules
     pure (name rules)
+
+-- "([x < y, y < z])" or "(i in 1..n)(q[i] > 1)"
+macroRules :: Parser Rules
+macroRules = ruleGenerator <|> inParens (ListedRules <$> listRule)
+
+-- "(i in 1..n)(q[i] > 1)": the loop, then the rule
+ruleGenerator :: Parser Rules
+ruleGenerator = do
+    (name, domain) <- inParens loopPart
+    body <- inParens rule
+    pure (GeneratedRules name domain body)
 
 -- "[x < y, y < z]"
 listRule :: Parser [Constraint]
@@ -455,8 +470,8 @@ solveProblem adt = case solverGoal adt of
 score :: ConstraintProblem -> Maybe Int
 score p = case searchGoal p of
     Satisfy -> Just 0
-    Maximize e -> evalExpr p e
-    Minimize e -> evalExpr p e
+    Maximize expression -> evalExpr p expression
+    Minimize expression -> evalExpr p expression
 
 -- "q" and 2 -> "q[2]"
 elementName :: Identifier -> Int -> Identifier
@@ -468,33 +483,35 @@ search p = case remainingDeclarations p of
     -- all picked: keep it if every rule holds and the score worked
     [] -> case score p of
         Nothing -> []
-        Just s ->
-            if allSatisfied p then [(s, reverse (solvedVars p))] else []
+        Just points ->
+            if allSatisfied p then [(points, reverse (solvedVars p))] else []
 
-    ConstantDeclaration name e : rest ->
-        case evalExpr p e of
+    -- constant: work it out, remember it, carry on
+    ConstantDeclaration name expression : rest ->
+        case evalExpr p expression of
             Nothing -> []
-            Just v ->
+            Just value ->
                 search
                     p
                         { remainingDeclarations = rest
-                        , searchConstants = (name, v) : searchConstants p
+                        , searchConstants = (name, value) : searchConstants p
                         }
 
-    VariableDeclaration name dom : rest -> do
-        v <- domainValues p dom
+    -- variable: try each value, drop it as soon as a rule breaks
+    VariableDeclaration name domain : rest -> do
+        value <- domainValues p domain
         let next = p { remainingDeclarations = rest
-                     , solvedVars = (name, v) : solvedVars p }
+                     , solvedVars = (name, value) : solvedVars p }
         guard (noneBroken next)
         search next
 
     -- array: swap it for q[1] .. q[n], then carry on
-    ArrayDeclaration name len dom : rest ->
+    ArrayDeclaration name len domain : rest ->
         case evalExpr p len of
             Nothing -> []
             Just n ->
-                let elements = map makeVar [1..n]
-                    makeVar i = VariableDeclaration (elementName name i) dom
+                let elements = map makeVar [1 .. n]
+                    makeVar i = VariableDeclaration (elementName name i) domain
                 in search p { remainingDeclarations = elements ++ rest
                             , arrayLengths = (name, n) : arrayLengths p }
 
@@ -541,9 +558,22 @@ evalItems p (Generated name domain body) =
     traverse bodyAt (domainValues p domain)
   where
     -- the body when i is this value
-    bodyAt i = evalExpr (withLoopVar i) body
-    -- p, plus i as a constant
-    withLoopVar i = p { searchConstants = (name, i) : searchConstants p }
+    bodyAt i = evalExpr (withLoopVar p name i) body
+
+-- check every rule: True or False each
+evalRules :: ConstraintProblem -> Rules -> Maybe [Bool]
+-- "[x < y, y < z]"
+evalRules p (ListedRules rules) = traverse (evalConstraint p) rules
+-- "(i in 1..3)(q[i] > 1)" -> check q[1] > 1, q[2] > 1, q[3] > 1
+evalRules p (GeneratedRules name domain body) =
+    traverse bodyAt (domainValues p domain)
+  where
+    -- the rule when i is this value
+    bodyAt i = evalConstraint (withLoopVar p name i) body
+
+-- p, plus a loop variable as a constant, e.g. i = 2
+withLoopVar :: ConstraintProblem -> Identifier -> Int -> ConstraintProblem
+withLoopVar p name i = p { searchConstants = (name, i) : searchConstants p }
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
@@ -553,9 +583,9 @@ evalConstraint p (Compare op a b) =
 -- work out every item, then check no repeats
 evalConstraint p (AllDifferent items) = allDiff <$> evalItems p items
 -- every rule must hold
-evalConstraint p (All rules) = and <$> traverse (evalConstraint p) rules
+evalConstraint p (All rules) = and <$> evalRules p rules
 -- at least one rule must hold
-evalConstraint p (Any rules) = or <$> traverse (evalConstraint p) rules
+evalConstraint p (Any rules) = or <$> evalRules p rules
 
 -- no repeats: x isn't in the rest, and the rest has no repeats
 allDiff :: Eq a => [a] -> Bool
