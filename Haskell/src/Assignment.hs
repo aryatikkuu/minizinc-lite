@@ -490,9 +490,9 @@ declName :: Declaration -> Identifier
 declName (ConstantDeclaration name _) = name
 declName (VariableDeclaration name _) = name
 
--- work out e using only the constants so far
+-- work out expr using only the constants so far
 evalConst :: [Binding] -> Expr -> Maybe Int
-evalConst constants e = evalExpr p e
+evalConst constants expr = evalExpr p expr
   where
     p = ConstraintProblem
         { searchConstants = constants
@@ -507,22 +507,24 @@ validDecls :: [Binding] -> [Declaration] -> Bool
 validDecls _ [] = True
 
 -- constant: its value must work out
-validDecls constants (ConstantDeclaration name e : rest) =
-    case evalConst constants e of
+validDecls constants (ConstantDeclaration name expr : remaining) =
+    case evalConst constants expr of
         -- uses something not declared yet
         Nothing -> False
         -- remember it, keep going
-        Just v -> validDecls ((name, v) : constants) rest
+        Just value -> validDecls ((name, value) : constants) remaining
 
 -- range: both ends must work out, and low <= high
-validDecls constants (VariableDeclaration _ (Range lo hi) : rest) =
-    case (evalConst constants lo, evalConst constants hi) of
-        (Just low, Just high) -> low <= high && validDecls constants rest
+validDecls constants
+    (VariableDeclaration _ (Range lowExpr highExpr) : remaining) =
+    case (evalConst constants lowExpr, evalConst constants highExpr) of
+        (Just low, Just high) ->
+            low <= high && validDecls constants remaining
         _ -> False
 
 -- set: already checked by the parser
-validDecls constants (VariableDeclaration _ (Set _) : rest) =
-    validDecls constants rest
+validDecls constants (VariableDeclaration _ (Set _) : remaining) =
+    validDecls constants remaining
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
