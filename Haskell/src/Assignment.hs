@@ -16,7 +16,8 @@ import Data.Maybe (listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (Parser)
-import Parser (int, string, digit, alpha, is, stringTok, tok, charTok)
+import Parser
+    (int, string, digit, alpha, is, stringTok, tok, charTok, sepBy, commaTok)
 import Control.Monad (guard)
 
 --------------------------------------------------------------------------------
@@ -44,6 +45,7 @@ data Expr
     = IntLit Int
     | Var Identifier
     | BinOp Operator Expr Expr
+    | Macro Aggregate [Expr]
     deriving (Eq, Show)
 
 data Operator
@@ -52,6 +54,12 @@ data Operator
     | Minus
     | Divide
     | Power
+    deriving (Eq, Show)
+
+data Aggregate
+    = Sum
+    | Min
+    | Max
     deriving (Eq, Show)
 
 data CompareOperator
@@ -103,9 +111,9 @@ intLit = IntLit <$> int
 varExpr :: Parser Expr
 varExpr = Var <$> identifier
 
--- number or variable or brackets
+-- number, macro, variable or brackets
 expr :: Parser Expr
-expr = intLit <|> varExpr <|> brackets
+expr = intLit <|> macro <|> varExpr <|> brackets
 
 -- "(x + 2)"
 brackets :: Parser Expr
@@ -113,6 +121,14 @@ brackets = do
     _ <- charTok '('
     inside <- anyExpr
     _ <- charTok ')'
+    pure inside
+
+-- "[x + 1, y, z]"
+listExpr :: Parser [Expr]
+listExpr = do
+    _ <- charTok '['
+    inside <- sepBy anyExpr commaTok -- gives a list
+    _ <- charTok ']'
     pure inside
 
 -- read some text, give back a value, e.g. symbol "+" Plus
@@ -132,6 +148,19 @@ multiplicativeOp = symbol "*" Times <|> symbol "/" Divide
 -- ^
 powerOp :: Parser Operator
 powerOp = symbol "^" Power
+
+-- sum, min or max
+aggregate :: Parser Aggregate
+aggregate = symbol "sum" Sum <|> symbol "min" Min <|> symbol "max" Max
+
+-- "sum([x, y, 3])"
+macro :: Parser Expr
+macro = do
+    name <- aggregate
+    _ <- charTok '('
+    items <- listExpr
+    _ <- charTok ')'
+    pure (Macro name items)
 
 -- values joined by operators, e.g. "1 + 2 - 3"
 chain :: Parser Expr -> Parser Operator -> Parser Expr
@@ -341,6 +370,10 @@ evalExpr p (BinOp op a b) = do
     left <- evalExpr p a
     right <- evalExpr p b
     applyOp op left right
+-- work out every item, then sum/min/max them
+evalExpr p (Macro agg items) = do
+    nums <- traverse (evalExpr p) items
+    pure (applyAggregate agg nums)
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
@@ -355,6 +388,13 @@ applyCompare OpLessEq = (<=)
 applyCompare OpLess = (<)
 applyCompare OpGreaterEq = (>=)
 applyCompare OpGreater = (>)
+
+-- what each macro does to the list
+applyAggregate :: Aggregate -> [Int] -> Int
+applyAggregate Sum = sum
+applyAggregate Min = minimum
+applyAggregate Max = maximum
+
 
 -- + - * div ^ (Nothing if / 0 or negative power)
 applyOp :: Operator -> Int -> Int -> Maybe Int
