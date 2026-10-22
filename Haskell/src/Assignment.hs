@@ -114,6 +114,7 @@ set = do
     _ <- charTok '{'
     nums <- sepBy (tok int) commaTok
     _ <- charTok '}'
+    guard (allDiff nums)
     pure (Set nums)
 
 -- Expressions
