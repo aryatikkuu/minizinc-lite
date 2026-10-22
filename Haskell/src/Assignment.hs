@@ -74,6 +74,8 @@ data CompareOperator
 data Constraint
     = Compare CompareOperator Expr Expr
     | AllDifferent [Expr]
+    | All [Constraint]
+    | Any [Constraint]
     deriving (Eq, Show)
 
 data SolverGoal
@@ -250,6 +252,27 @@ compareOp =
     <|> symbol ">=" OpGreaterEq
     <|> symbol ">" OpGreater
 
+-- "all([x < y, y < z])" or "any([...])"
+boolMacro :: Parser Constraint
+boolMacro = do
+    name <- symbol "all" All <|> symbol "any" Any
+    _ <- charTok '('
+    rules <- listRule
+    _ <- charTok ')'
+    pure (name rules)
+
+-- "[x < y, y < z]"
+listRule :: Parser [Constraint]
+listRule = do
+    _ <- charTok '['
+    inside <- sepBy rule commaTok
+    _ <- charTok ']'
+    pure inside
+
+-- any rule, allDifferent first so it is not read as a variable
+rule :: Parser Constraint
+rule = allDifferent <|> boolMacro <|> compareRule
+
 -- "x = 2"
 compareRule :: Parser Constraint
 compareRule = do
@@ -262,9 +285,9 @@ compareRule = do
 constraint :: Parser Constraint
 constraint = do
     _ <- stringTok "constraint"
-    rule <- allDifferent <|> compareRule
+    r <- rule
     _ <- charTok ';'
-    pure rule
+    pure r
 
 -- Solve goal
 
@@ -395,9 +418,15 @@ evalExpr p (Macro agg items) = do
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
+-- compare both sides
 evalConstraint p (Compare op a b) =
     applyCompare op <$> evalExpr p a <*> evalExpr p b
+-- work out every item, then check no repeats
 evalConstraint p (AllDifferent items) = allDiff <$> traverse (evalExpr p) items
+-- every rule must hold
+evalConstraint p (All rules) = and <$> traverse (evalConstraint p) rules
+-- at least one rule must hold
+evalConstraint p (Any rules) = or <$> traverse (evalConstraint p) rules
 
 -- no repeats: x isn't in the rest, and the rest has no repeats
 allDiff :: [Int] -> Bool
