@@ -419,8 +419,12 @@ miniZincParser = do
 
     -- ranges valid, constants declared before use
     guard (validDecls [] parsedDecls)
+    let names = map declName parsedDecls
     -- no name declared twice
-    guard (allDiff (map declName parsedDecls))
+    guard (allDiff names)
+    -- rules and goal only use declared names
+    guard (all (ruleOk names) parsedConstraints)
+    guard (goalOk names parsedGoal)
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
 --------------------------------------------------------------------------------
@@ -671,6 +675,47 @@ validDecls constants (ArrayDeclaration name len domain : remaining) =
   where
     -- check the domain like a normal var
     asVariable = VariableDeclaration name domain : remaining
+
+-- every name in the expression is declared
+exprOk :: [Identifier] -> Expr -> Bool
+exprOk _ (IntLit _) = True
+exprOk names (Var x) = x `elem` names
+exprOk names (BinOp _ a b) = exprOk names a && exprOk names b
+exprOk names (Macro _ items) = itemsOk names items
+exprOk names (Index name index) = name `elem` names && exprOk names index
+
+-- every name in the macro's items is declared
+itemsOk :: [Identifier] -> Items -> Bool
+itemsOk names (Listed exprs) = all (exprOk names) exprs
+itemsOk names (WholeArray name) = name `elem` names
+-- the loop variable counts as declared inside the body
+itemsOk names (Generated name domain body) =
+    domainOk names domain && exprOk (name : names) body
+
+-- every name in a range is declared
+domainOk :: [Identifier] -> Domain -> Bool
+domainOk names (Range low high) = exprOk names low && exprOk names high
+domainOk _ (Set _) = True
+
+-- every name in the rule is declared
+ruleOk :: [Identifier] -> Constraint -> Bool
+ruleOk names (Compare _ a b) = exprOk names a && exprOk names b
+ruleOk names (AllDifferent items) = itemsOk names items
+ruleOk names (All rules) = rulesOk names rules
+ruleOk names (Any rules) = rulesOk names rules
+
+-- every name in all/any's rules is declared
+rulesOk :: [Identifier] -> Rules -> Bool
+rulesOk names (ListedRules rules) = all (ruleOk names) rules
+-- the loop variable counts as declared inside the rule
+rulesOk names (GeneratedRules name domain body) =
+    domainOk names domain && ruleOk (name : names) body
+
+-- every name in maximize/minimize is declared
+goalOk :: [Identifier] -> SolverGoal -> Bool
+goalOk _ Satisfy = True
+goalOk names (Maximize expression) = exprOk names expression
+goalOk names (Minimize expression) = exprOk names expression
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
