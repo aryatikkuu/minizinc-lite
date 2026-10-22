@@ -17,7 +17,8 @@ import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (Parser)
 import Parser
-    (int, string, digit, alpha, is, stringTok, tok, charTok, sepBy, commaTok)
+    ( int, string, digit, alpha, is, stringTok, tok, charTok, sepBy, commaTok
+    , eof, spaces )
 import Control.Monad (guard)
 
 --------------------------------------------------------------------------------
@@ -38,7 +39,9 @@ data Declaration
     | VariableDeclaration Identifier Domain
     deriving (Eq, Show)
 
-data Domain = Range Expr Expr
+data Domain 
+    = Range Expr Expr
+    | Set [Int]
     deriving (Eq, Show)
 
 data Expr
@@ -97,13 +100,21 @@ identifier = do
     rest <- many (alpha <|> digit <|> is '_')
     pure (first : rest)
 
--- "1..3"
+-- "1..3" or "-m..n"
 range :: Parser Domain
 range = do
-    low <- expr
+    low <- negative
     _ <- string ".."
-    high <- expr
+    high <- negative
     pure (Range low high)
+
+-- "{1, 3, 5}"
+set :: Parser Domain
+set = do
+    _ <- charTok '{'
+    nums <- sepBy (tok int) commaTok
+    _ <- charTok '}'
+    pure (Set nums)
 
 -- Expressions
 
@@ -223,7 +234,7 @@ anyExpr = additive
 varDecl :: Parser Declaration
 varDecl = do
     _ <- stringTok "var"
-    domain <- tok range
+    domain <- tok (range <|> set)
     _ <- charTok ':'
     name <- identifier
     _ <- charTok ';'
@@ -319,13 +330,15 @@ solve = do
 
 -- Whole program
 
--- vars, then constraints, then solve
+-- vars, then constraints, then solve, then nothing else
 miniZincParser :: Parser ADT
 miniZincParser = do
+    _ <- spaces
     -- many = zero or more
     parsedDecls <- many (varDecl <|> constDecl)
     parsedConstraints <- many constraint
     parsedGoal <- solve
+    eof
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
 --------------------------------------------------------------------------------
@@ -376,9 +389,13 @@ score p = case searchGoal p of
     Minimize e -> evalExpr p e
 
 -- try every value for each variable, keep valid answers
-search :: ConstraintProblem -> [(Maybe Int, [Binding])]
+search :: ConstraintProblem -> [(Int, [Binding])]
 search p = case remainingDeclarations p of
-    [] -> if allSatisfied p then [(score p, reverse (solvedVars p))] else []
+    -- all picked: keep it if every rule holds and the score worked
+    [] -> case score p of
+        Nothing -> []
+        Just s ->
+            if allSatisfied p then [(s, reverse (solvedVars p))] else []
     ConstantDeclaration name e : rest ->
         case evalExpr p e of
             Nothing -> []
@@ -401,6 +418,8 @@ domainValues p (Range lo hi) =
     case (evalExpr p lo, evalExpr p hi) of
         (Just low, Just high) -> [low .. high]
         _ -> []
+domainValues _ (Set nums) = nums
+
 
 -- Nothing if a variable has no value yet, or dividing by 0
 evalExpr :: ConstraintProblem -> Expr -> Maybe Int
