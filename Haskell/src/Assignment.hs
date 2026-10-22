@@ -340,6 +340,9 @@ miniZincParser = do
     parsedConstraints <- many constraint
     parsedGoal <- solve
     eof
+    
+    -- ranges valid, constants declared before use
+    guard (validDecls [] parsedDecls)
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
 --------------------------------------------------------------------------------
@@ -477,6 +480,39 @@ applyOp Divide a b = Just (a `div` b)
 applyOp Power a b
     | b < 0 = Nothing
     | otherwise = Just (a ^ b)
+
+-- Validation
+
+-- work out e using only the constants known so far
+evalConst :: [Binding] -> Expr -> Maybe Int
+evalConst known e = evalExpr p e
+  where
+    p = ConstraintProblem
+        { searchConstants = known
+        , solvedVars = []
+        , remainingDeclarations = []
+        , searchConstraints = []
+        , searchGoal = Satisfy
+        }
+
+-- go through the declarations in order, remembering constants
+validDecls :: [Binding] -> [Declaration] -> Bool
+validDecls _ [] = True
+-- constant: its value must work out
+validDecls known (ConstantDeclaration name e : rest) =
+    case evalConst known e of
+        -- uses something not declared yet
+        Nothing -> False
+        -- remember it, keep going
+        Just v -> validDecls ((name, v) : known) rest
+-- range: both ends must work out, and low <= high
+validDecls known (VariableDeclaration _ (Range lo hi) : rest) =
+    case (evalConst known lo, evalConst known hi) of
+        (Just low, Just high) -> low <= high && validDecls known rest
+        _ -> False
+-- set: already checked by the parser
+validDecls known (VariableDeclaration _ (Set _) : rest) =
+    validDecls known rest
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
