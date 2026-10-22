@@ -68,6 +68,7 @@ data Constraint = Compare CompareOperator Expr Expr
 data SolverGoal
     = Satisfy
     | Maximize Expr
+    | Minimize Expr
     deriving (Eq, Show)
 
 --------------------------------------------------------------------------------
@@ -227,9 +228,16 @@ maximize = do
     expression <- anyExpr
     pure (Maximize expression)
 
+-- "minimize x + y"
+minimize :: Parser SolverGoal
+minimize = do
+    _ <- stringTok "minimize"
+    expression <- anyExpr
+    pure (Minimize expression)
+
 -- satisfy or maximize
 goal :: Parser SolverGoal
-goal = symbol "satisfy" Satisfy <|> maximize
+goal = symbol "satisfy" Satisfy <|> maximize <|> minimize
 
 -- "solve satisfy;"
 solve :: Parser SolverGoal
@@ -274,8 +282,11 @@ solveProblem :: ADT -> Maybe [(String, Int)]
 solveProblem adt = case solverGoal adt of
     Satisfy -> listToMaybe (map snd answers)
     Maximize _ -> if null answers
-                      then Nothing
-                      else Just (snd (maximum answers))
+                    then Nothing
+                    else Just (snd (maximum answers))
+    Minimize _ -> if null answers
+                    then Nothing
+                    else Just (snd (minimum answers))
   where
     answers = search problem
     problem =
@@ -292,6 +303,7 @@ score :: ConstraintProblem -> Maybe Int
 score p = case searchGoal p of
     Satisfy -> Just 0
     Maximize e -> evalExpr p e
+    Minimize e -> evalExpr p e
 
 -- try every value for each variable, keep valid answers
 search :: ConstraintProblem -> [(Maybe Int, [Binding])]
