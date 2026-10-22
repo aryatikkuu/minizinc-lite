@@ -71,7 +71,9 @@ data CompareOperator
     | OpGreaterEq
     deriving (Eq, Show)
 
-data Constraint = Compare CompareOperator Expr Expr
+data Constraint
+    = Compare CompareOperator Expr Expr
+    | AllDifferent [Expr]
     deriving (Eq, Show)
 
 data SolverGoal
@@ -162,6 +164,15 @@ macro = do
     _ <- charTok ')'
     pure (Macro name items)
 
+-- "allDifferent([x, y, z])"
+allDifferent :: Parser Constraint
+allDifferent = do
+    _ <- stringTok "allDifferent"
+    _ <- charTok '('
+    items <- listExpr
+    _ <- charTok ')'
+    pure (AllDifferent items)
+
 -- values joined by operators, e.g. "1 + 2 - 3"
 chain :: Parser Expr -> Parser Operator -> Parser Expr
 chain value operator = do
@@ -239,15 +250,21 @@ compareOp =
     <|> symbol ">=" OpGreaterEq
     <|> symbol ">" OpGreater
 
--- "constraint x = 2;"
-constraint :: Parser Constraint
-constraint = do
-    _ <- stringTok "constraint"
+-- "x = 2"
+compareRule :: Parser Constraint
+compareRule = do
     left <- tok anyExpr
     operator <- compareOp
     right <- tok anyExpr
-    _ <- charTok ';'
     pure (Compare operator left right)
+
+-- "constraint x = 2;" or "constraint allDifferent([x, y]);"
+constraint :: Parser Constraint
+constraint = do
+    _ <- stringTok "constraint"
+    rule <- allDifferent <|> compareRule
+    _ <- charTok ';'
+    pure rule
 
 -- Solve goal
 
@@ -380,6 +397,12 @@ evalExpr p (Macro agg items) = do
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
 evalConstraint p (Compare op a b) =
     applyCompare op <$> evalExpr p a <*> evalExpr p b
+evalConstraint p (AllDifferent items) = allDiff <$> traverse (evalExpr p) items
+
+-- no repeats: x isn't in the rest, and the rest has no repeats
+allDiff :: [Int] -> Bool
+allDiff [] = True
+allDiff (x : xs) = x `notElem` xs && allDiff xs
 
 -- turn each operator into its comparison
 applyCompare :: CompareOperator -> Int -> Int -> Bool
