@@ -143,7 +143,7 @@ additive = chain multiply additiveOp
 
 -- "2 * x / 3"
 multiply :: Parser Expr
-multiply = chain power multiplicativeOp
+multiply = chain negative multiplicativeOp
 
 -- "2 ^ 3 ^ 2" = 2 ^ (3 ^ 2)
 power :: Parser Expr
@@ -151,9 +151,17 @@ power = do
     base <- tok expr
     (do
         operator <- tok powerOp
-        exponent <- power
-        pure (BinOp operator base exponent))
+        exponential <- power
+        pure (BinOp operator base exponential))
       <|> pure base
+
+-- "-x" = 0 - x
+negative :: Parser Expr
+negative = (do
+    _ <- charTok '-'
+    expression <- negative
+    pure (BinOp Minus (IntLit 0) expression))
+  <|> power
 
 -- any expression
 anyExpr :: Parser Expr
