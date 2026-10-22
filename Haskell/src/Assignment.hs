@@ -50,6 +50,7 @@ data Operator
     | Times
     | Minus
     | Divide
+    | Power
     deriving (Eq, Show)
 
 data CompareOperator = OpEq | OpNotEq | OpLessEq
@@ -120,6 +121,10 @@ additiveOp = symbol "+" Plus <|> symbol "-" Minus
 multiplicativeOp :: Parser Operator
 multiplicativeOp = symbol "*" Times <|> symbol "/" Divide
 
+-- ^
+powerOp :: Parser Operator
+powerOp = symbol "^" Power
+
 -- values joined by operators, e.g. "1 + 2 - 3"
 chain :: Parser Expr -> Parser Operator -> Parser Expr
 chain value operator = do
@@ -138,12 +143,21 @@ additive = chain multiply additiveOp
 
 -- "2 * x / 3"
 multiply :: Parser Expr
-multiply = chain expr multiplicativeOp
+multiply = chain power multiplicativeOp
+
+-- "2 ^ 3 ^ 2" = 2 ^ (3 ^ 2)
+power :: Parser Expr
+power = do
+    base <- tok expr
+    (do
+        operator <- tok powerOp
+        exponent <- power
+        pure (BinOp operator base exponent))
+      <|> pure base
 
 -- any expression
 anyExpr :: Parser Expr
 anyExpr = additive
-
 
 -- Declarations
 
@@ -308,13 +322,16 @@ applyCompare OpEq = (==)
 applyCompare OpNotEq = (/=)
 applyCompare OpLessEq = (<=)
 
--- Plus +, Times *, Minus -, Divide div (Nothing if / 0)
+-- + - * div ^ (Nothing if / 0 or negative power)
 applyOp :: Operator -> Int -> Int -> Maybe Int
 applyOp Plus a b = Just (a + b)
 applyOp Times a b = Just (a * b)
 applyOp Minus a b = Just (a - b)
 applyOp Divide _ 0 = Nothing
 applyOp Divide a b = Just (a `div` b)
+applyOp Power a b
+    | b < 0 = Nothing
+    | otherwise = Just (a ^ b)
 
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
