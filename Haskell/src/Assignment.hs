@@ -3,6 +3,7 @@ module Assignment
     , Declaration (..)
     , Domain (..)
     , Expr (..)
+    , Items (..)
     , Constraint (..)
     , CompareOperator (..)
     , SolverGoal (..)
@@ -49,15 +50,15 @@ data Expr
     = IntLit Int
     | Var Identifier
     | BinOp Operator Expr Expr
-    | Macro Aggregate Items
+    | Macro Aggregate (Items Expr)
     | Index Identifier Expr
     deriving (Eq, Show)
 
--- what goes inside a macro
-data Items
-    = Listed [Expr] -- [x, y, z]
+-- what goes inside a macro: numbers (Items Expr) or rules (Items Constraint)
+data Items a
+    = Listed [a] -- [x, y, z]
     | WholeArray Identifier -- q
-    | Generated Identifier Domain Expr -- (i in 1..n)(q[i] + i)
+    | Generated Identifier Domain a -- (i in 1..n)(q[i] + i)
     deriving (Eq, Show)
 
 data Operator
@@ -85,15 +86,9 @@ data CompareOperator
 
 data Constraint
     = Compare CompareOperator Expr Expr
-    | AllDifferent Items
-    | All Rules
-    | Any Rules
-    deriving (Eq, Show)
-
--- what goes inside all/any
-data Rules
-    = ListedRules [Constraint] -- [x < y, y < z]
-    | GeneratedRules Identifier Domain Constraint -- (i in 1..n)(q[i] > 1)
+    | AllDifferent (Items Expr)
+    | All (Items Constraint)
+    | Any (Items Constraint)
     deriving (Eq, Show)
 
 data SolverGoal
@@ -175,11 +170,12 @@ listOf p = do
     _ <- charTok ']'
     pure inside
 
+-- what goes in a macro's brackets, each item read with body:
 -- "([x, y, z])", "(q)" or "(i in 1..n)(q[i] + i)"
-macroItems :: Parser Items
-macroItems = generator <|> inParens (listed <|> wholeArray)
+macroItems :: Parser a -> Parser (Items a)
+macroItems body = generator body <|> inParens (listed <|> wholeArray)
   where
-    listed = Listed <$> listOf anyExpr
+    listed = Listed <$> listOf body
     wholeArray = WholeArray <$> tok identifier
 
 -- "i in 1..n"
@@ -191,11 +187,11 @@ loopPart = do
     pure (name, domain)
 
 -- "(i in 1..n)(q[i] + i)": the loop, then the body
-generator :: Parser Items
-generator = do
+generator :: Parser a -> Parser (Items a)
+generator body = do
     (name, domain) <- inParens loopPart
-    body <- inParens anyExpr
-    pure (Generated name domain body)
+    inside <- inParens body
+    pure (Generated name domain inside)
 
 -- read some text, give back a value, e.g. symbol "+" Plus
 symbol :: String -> a -> Parser a
@@ -223,7 +219,7 @@ aggregate = symbol "sum" Sum <|> symbol "min" Min <|> symbol "max" Max
 macro :: Parser Expr
 macro = do
     name <- aggregate
-    items <- macroItems
+    items <- macroItems anyExpr
     pure (Macro name items)
 
 -- values joined by operators, e.g. "1 + 2 - 3"
@@ -324,26 +320,15 @@ compareOp =
 allDifferent :: Parser Constraint
 allDifferent = do
     _ <- stringTok "allDifferent"
-    items <- macroItems
+    items <- macroItems anyExpr
     pure (AllDifferent items)
 
 -- "all([x < y, y < z])" or "any(i in 1..n)(q[i] > 1)"
 boolMacro :: Parser Constraint
 boolMacro = do
     name <- symbol "all" All <|> symbol "any" Any
-    rules <- macroRules
+    rules <- macroItems rule
     pure (name rules)
-
--- "([x < y, y < z])" or "(i in 1..n)(q[i] > 1)"
-macroRules :: Parser Rules
-macroRules = ruleGenerator <|> inParens (ListedRules <$> listOf rule)
-
--- "(i in 1..n)(q[i] > 1)": the loop, then the rule
-ruleGenerator :: Parser Rules
-ruleGenerator = do
-    (name, domain) <- inParens loopPart
-    body <- inParens rule
-    pure (GeneratedRules name domain body)
 
 -- any rule, allDifferent first so it is not read as a variable
 rule :: Parser Constraint
@@ -535,9 +520,7 @@ evalExpr p (Index name index) = do
     evalExpr p (Var (elementName name i))
 
 -- work out every item into a number
-evalItems :: ConstraintProblem -> Items -> Maybe [Int]
--- "[x, y, z]"
-evalItems p (Listed exprs) = traverse (evalExpr p) exprs
+evalItems :: ConstraintProblem -> Items Expr -> Maybe [Int]
 -- "q": look up its length, then work out q[1] .. q[n]
 evalItems p (WholeArray name) = do
     n <- lookup name (arrayLengths p)
@@ -545,23 +528,22 @@ evalItems p (WholeArray name) = do
   where
     -- i -> q[i]
     element i = Index name (IntLit i)
+evalItems p items = evalEach evalExpr p items
+
+-- work out each item with eval, e.g. evalExpr or evalConstraint
+evalEach
+    :: (ConstraintProblem -> a -> Maybe b)
+    -> ConstraintProblem -> Items a -> Maybe [b]
+-- "[x, y, z]"
+evalEach eval p (Listed items) = traverse (eval p) items
+-- arrays only hold numbers, so only evalItems can expand them
+evalEach _ _ (WholeArray _) = Nothing
 -- "(i in 1..3)(q[i] + i)" -> work out q[1] + 1, q[2] + 2, q[3] + 3
-evalItems p (Generated name domain body) =
+evalEach eval p (Generated name domain body) =
     traverse bodyAt (domainValues p domain)
   where
     -- the body when i is this value
-    bodyAt i = evalExpr (withLoopVar p name i) body
-
--- check every rule: True or False each
-evalRules :: ConstraintProblem -> Rules -> Maybe [Bool]
--- "[x < y, y < z]"
-evalRules p (ListedRules rules) = traverse (evalConstraint p) rules
--- "(i in 1..3)(q[i] > 1)" -> check q[1] > 1, q[2] > 1, q[3] > 1
-evalRules p (GeneratedRules name domain body) =
-    traverse bodyAt (domainValues p domain)
-  where
-    -- the rule when i is this value
-    bodyAt i = evalConstraint (withLoopVar p name i) body
+    bodyAt i = eval (withLoopVar p name i) body
 
 -- p, plus a loop variable as a constant, e.g. i = 2
 withLoopVar :: ConstraintProblem -> Identifier -> Int -> ConstraintProblem
@@ -575,9 +557,9 @@ evalConstraint p (Compare op a b) =
 -- work out every item, then check no repeats
 evalConstraint p (AllDifferent items) = allDiff <$> evalItems p items
 -- every rule must hold
-evalConstraint p (All rules) = and <$> evalRules p rules
+evalConstraint p (All rules) = and <$> evalEach evalConstraint p rules
 -- at least one rule must hold
-evalConstraint p (Any rules) = or <$> evalRules p rules
+evalConstraint p (Any rules) = or <$> evalEach evalConstraint p rules
 
 -- no repeats: x isn't in the rest, and the rest has no repeats
 allDiff :: Eq a => [a] -> Bool
@@ -669,16 +651,16 @@ exprOk :: [Identifier] -> Expr -> Bool
 exprOk _ (IntLit _) = True
 exprOk names (Var x) = x `elem` names
 exprOk names (BinOp _ a b) = exprOk names a && exprOk names b
-exprOk names (Macro _ items) = itemsOk names items
+exprOk names (Macro _ items) = itemsOk exprOk names items
 exprOk names (Index name index) = name `elem` names && exprOk names index
 
--- every name in the macro's items is declared
-itemsOk :: [Identifier] -> Items -> Bool
-itemsOk names (Listed exprs) = all (exprOk names) exprs
-itemsOk names (WholeArray name) = name `elem` names
+-- every name in a macro's items is declared, using ok on each item
+itemsOk :: ([Identifier] -> a -> Bool) -> [Identifier] -> Items a -> Bool
+itemsOk ok names (Listed items) = all (ok names) items
+itemsOk _ names (WholeArray name) = name `elem` names
 -- the loop variable counts as declared inside the body
-itemsOk names (Generated name domain body) =
-    domainOk names domain && exprOk (name : names) body
+itemsOk ok names (Generated name domain body) =
+    domainOk names domain && ok (name : names) body
 
 -- every name in a range is declared
 domainOk :: [Identifier] -> Domain -> Bool
@@ -688,16 +670,9 @@ domainOk _ (Set _) = True
 -- every name in the rule is declared
 ruleOk :: [Identifier] -> Constraint -> Bool
 ruleOk names (Compare _ a b) = exprOk names a && exprOk names b
-ruleOk names (AllDifferent items) = itemsOk names items
-ruleOk names (All rules) = rulesOk names rules
-ruleOk names (Any rules) = rulesOk names rules
-
--- every name in all/any's rules is declared
-rulesOk :: [Identifier] -> Rules -> Bool
-rulesOk names (ListedRules rules) = all (ruleOk names) rules
--- the loop variable counts as declared inside the rule
-rulesOk names (GeneratedRules name domain body) =
-    domainOk names domain && ruleOk (name : names) body
+ruleOk names (AllDifferent items) = itemsOk exprOk names items
+ruleOk names (All rules) = itemsOk ruleOk names rules
+ruleOk names (Any rules) = itemsOk ruleOk names rules
 
 -- every name in maximize/minimize is declared
 goalOk :: [Identifier] -> SolverGoal -> Bool
