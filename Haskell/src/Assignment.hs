@@ -109,33 +109,35 @@ opMinus = do
     _ <- charTok '-'
     pure Minus
 
+-- "*"
+opTimes :: Parser Operator
+opTimes = do
+    _ <- charTok '*'
+    pure Times
+
 -- + or -
 additiveOp :: Parser Operator
 additiveOp = opPlus <|> opMinus
 
--- "+ 2" or "- x"
-addPart :: Parser (Operator, Expr)
-addPart = do
-    operator <- tok additiveOp
-    value <- tok (multiply <|> expr)
-    pure (operator, value)
+-- values joined by operators, e.g. "1 + 2 - 3"
+chain :: Parser Expr -> Parser Operator -> Parser Expr
+chain value operator = do
+    left <- tok value
+    parts <- many (do
+        op <- tok operator
+        right <- tok value
+        pure (op, right))
+    pure (foldl combine left parts)
+  where
+    combine acc (op, right) = BinOp op acc right
 
 -- "1 + 2 - 3"
 additive :: Parser Expr
-additive = do
-    left <- tok (multiply <|> expr)
-    parts <- many addPart
-    pure (foldl combine left parts)
-  where
-    combine acc (operator, value) = BinOp operator acc value
+additive = chain multiply additiveOp
 
 -- "250*b"
 multiply :: Parser Expr
-multiply = do
-    left <- tok expr
-    _ <- charTok '*'
-    right <- tok expr
-    pure (BinOp Times left right)
+multiply = chain expr opTimes
 
 -- any expression
 anyExpr :: Parser Expr
