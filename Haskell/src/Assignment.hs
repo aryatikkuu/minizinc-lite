@@ -17,6 +17,7 @@ import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (Parser)
 import Parser (int, string, digit, alpha, is, stringTok, tok, charTok)
+import Control.Monad (guard)
 
 --------------------------------------------------------------------------------
 -- AST
@@ -320,11 +321,10 @@ search p = case remainingDeclarations p of
                         }
     VariableDeclaration name dom : rest -> do
         v <- domainValues p dom
-        search
-            p
-                { remainingDeclarations = rest
-                , solvedVars = (name, v) : solvedVars p
-                }
+        let next = p { remainingDeclarations = rest
+                     , solvedVars = (name, v) : solvedVars p }
+        guard (noneBroken next)
+        search next
 
 -- Range 1 3 -> [1,2,3]
 domainValues :: ConstraintProblem -> Domain -> [Int]
@@ -370,6 +370,10 @@ applyOp Power a b
 -- do all rules hold?
 allSatisfied :: ConstraintProblem -> Bool
 allSatisfied p = all ((== Just True) . evalConstraint p) (searchConstraints p)
+
+-- no rule is false yet
+noneBroken :: ConstraintProblem -> Bool
+noneBroken p = all ((/= Just False) . evalConstraint p) (searchConstraints p)
 
 getTime :: IO String
 getTime = formatTime defaultTimeLocale "%Y-%m-%dT%H-%M-%S" <$> getCurrentTime
