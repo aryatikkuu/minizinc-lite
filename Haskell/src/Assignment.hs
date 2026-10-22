@@ -50,6 +50,7 @@ data Expr
     | Var Identifier
     | BinOp Operator Expr Expr
     | Macro Aggregate [Expr]
+    | Index Identifier Expr
     deriving (Eq, Show)
 
 data Operator
@@ -124,13 +125,22 @@ set = do
 intLit :: Parser Expr
 intLit = IntLit <$> int
 
+-- "q[1]" or "q[i]"
+indexExpr :: Parser Expr
+indexExpr = do
+    name <- identifier
+    _ <- charTok '['
+    index <- anyExpr
+    _ <- charTok ']'
+    pure (Index name index)
+
 -- "x"
 varExpr :: Parser Expr
 varExpr = Var <$> identifier
 
--- number, macro, variable or brackets
+-- number, macro, q[i], variable or brackets
 expr :: Parser Expr
-expr = intLit <|> macro <|> varExpr <|> brackets
+expr = intLit <|> macro <|> indexExpr <|> varExpr <|> brackets
 
 -- "(x + 2)"
 brackets :: Parser Expr
@@ -467,11 +477,16 @@ evalExpr p (BinOp op a b) = do
     left <- evalExpr p a
     right <- evalExpr p b
     applyOp op left right
+
 -- work out every item, then sum/min/max them
 evalExpr p (Macro agg items) = do
     nums <- traverse (evalExpr p) items
     guard (agg == Sum || not (null nums))
     pure (applyAggregate agg nums)
+-- "q[i]": work out i, then look up "q[i]"
+evalExpr p (Index name index) = do
+    i <- evalExpr p index
+    evalExpr p (Var (elementName name i))
 
 -- does the rule hold?
 evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
