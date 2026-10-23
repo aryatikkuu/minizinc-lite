@@ -116,12 +116,12 @@ identifier = do
     rest <- many (alpha <|> digit <|> is '_')
     pure (first : rest)
 
--- "1..3" or "-m..n"
+-- "1..3", "-m..n" or "i+1..n-1"
 range :: Parser Domain
 range = do
-    low <- signed
+    low <- anyExpr
     _ <- stringTok ".."
-    high <- signed
+    high <- anyExpr
     pure (Range low high)
 
 -- "{1, 3, 5}"
