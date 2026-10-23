@@ -13,7 +13,7 @@ module Assignment
     ) where
 
 import Control.Applicative ((<|>), many)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (catMaybes, listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (Parser)
@@ -527,28 +527,33 @@ evalExpr p (Index name index) = do
     evalExpr p (Var (elementName name i))
 
 -- AI assisted (Claude)
--- work out every item into a number
+-- work out every item into a number (Nothing if any is unknown)
 evalItems :: ConstraintProblem -> Items Expr -> Maybe [Int]
+evalItems p items = sequence (itemValues p items)
+
+-- each item's number, e.g. [Just 3, Nothing, Just 1]
+itemValues :: ConstraintProblem -> Items Expr -> [Maybe Int]
 -- "q": look up its length, then work out q[1] .. q[n]
-evalItems p (WholeArray name) = do
-    n <- lookup name (arrayLengths p)
-    traverse (evalExpr p) (map element [1 .. n])
+itemValues p (WholeArray name) =
+    case lookup name (arrayLengths p) of
+        Nothing -> [Nothing]
+        Just n -> map (evalExpr p . element) [1 .. n]
   where
     -- i -> q[i]
     element i = Index name (IntLit i)
-evalItems p items = evalEach evalExpr p items
+itemValues p items = evalEach evalExpr p items
 
 -- work out each item with eval, e.g. evalExpr or evalConstraint
 evalEach
     :: (ConstraintProblem -> a -> Maybe b)
-    -> ConstraintProblem -> Items a -> Maybe [b]
+    -> ConstraintProblem -> Items a -> [Maybe b]
 -- "[x, y, z]"
-evalEach eval p (Listed items) = traverse (eval p) items
--- arrays only hold numbers, so only evalItems can expand them
-evalEach _ _ (WholeArray _) = Nothing
+evalEach eval p (Listed items) = map (eval p) items
+-- arrays only hold numbers, so only itemValues can expand them
+evalEach _ _ (WholeArray _) = [Nothing]
 -- "(i in 1..3)(q[i] + i)" -> work out q[1] + 1, q[2] + 2, q[3] + 3
 evalEach eval p (Generated name domain body) =
-    traverse bodyAt (domainValues p domain)
+    map bodyAt (domainValues p domain)
   where
     -- the body when i is this value
     bodyAt i = eval (withLoopVar p name i) body
@@ -562,12 +567,19 @@ evalConstraint :: ConstraintProblem -> Constraint -> Maybe Bool
 -- compare both sides
 evalConstraint p (Compare op a b) =
     applyCompare op <$> evalExpr p a <*> evalExpr p b
--- work out every item, then check no repeats
-evalConstraint p (AllDifferent items) = allDiff <$> evalItems p items
+-- a repeat among the known values breaks it straight away,
+-- otherwise wait until every value is known
+evalConstraint p (AllDifferent items)
+    | not (allDiff (catMaybes values)) = Just False
+    | otherwise = allDiff <$> sequence values
+  where
+    values = itemValues p items
 -- every rule must hold
-evalConstraint p (All rules) = and <$> evalEach evalConstraint p rules
+evalConstraint p (All rules) =
+    and <$> sequence (evalEach evalConstraint p rules)
 -- at least one rule must hold
-evalConstraint p (Any rules) = or <$> evalEach evalConstraint p rules
+evalConstraint p (Any rules) =
+    or <$> sequence (evalEach evalConstraint p rules)
 
 -- no repeats: x isn't in the rest, and the rest has no repeats
 allDiff :: Eq a => [a] -> Bool
