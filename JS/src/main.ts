@@ -17,11 +17,14 @@ const modelInput = document.getElementById(
 
 const runButton = document.getElementById("run-model")!;
 
+const saveButton = document.getElementById("save-model")!;
+
 const outputEl = document.getElementById("model-output") as HTMLOutputElement;
 
 const initialState: State = {
     model: "",
     run: false,
+    save: false,
 };
 
 const initialOutput: Output = {
@@ -38,19 +41,30 @@ const modelInput$: Observable<Action<State>> = fromEvent(
         ...state,
         model: value,
         run: false,
+        save: false,
     })),
 );
 
 const run$: Observable<Action<State>> = fromEvent(runButton, "click").pipe(
     map(() => state => ({
         ...state,
+        save: false,
         run: true,
+    })),
+);
+
+const save$: Observable<Action<State>> = fromEvent(saveButton, "click").pipe(
+    map(() => state => ({
+        ...state,
+        save: true,
+        run: false,
     })),
 );
 
 function getOutput(state: State): Observable<Action<Output>> {
     const body = new URLSearchParams();
     body.set("model", state.model);
+    body.set("save", String(state.save));
 
     return fromFetch<Readonly<{ result: string } | { error: string }>>(
         "/api/minizinc",
@@ -73,14 +87,14 @@ function getOutput(state: State): Observable<Action<Output>> {
 }
 
 function main() {
-    const state$ = merge(modelInput$, run$).pipe(
+    const state$ = merge(modelInput$, run$, save$).pipe(
         scan((state, action) => action(state), initialState),
         startWith(initialState),
     );
     state$.subscribe(console.log);
 
     const output$ = state$.pipe(
-        filter(state => state.run),
+        filter(state => state.run || state.save),
         switchMap(getOutput),
         scan((output, action) => action(output), initialOutput),
         startWith(initialOutput),

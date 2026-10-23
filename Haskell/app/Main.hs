@@ -5,15 +5,17 @@
 -- model, parses and solves it, and returns the resulting assignment.
 module Main (main) where
 
-import Assignment (miniZincParser, solveProblem)
+import Assignment (getTime, miniZincParser, solveProblem)
 import Control.Arrow (second)
 import Control.Concurrent.QSemN (newQSemN)
+import Control.Monad (when)
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (object, (.=))
 import Data.Aeson.Key (fromString)
 import Data.Text.Lazy (Text, pack, unpack)
 import Instances (ParseResult (..), parse)
 import Web.Scotty (ActionM, formParam, json, post, scotty)
+
 
 -- Magic code to convert key, value pairs to JSON to send back to the server
 jsonResponse :: [(String, String)] -> ActionM ()
@@ -23,6 +25,19 @@ jsonResponse pairs =
             [ fromString key .= (pack value :: Text) | (key, value) <- pairs
             ]
 
+-- the file text: the time comment, then "x = 1;" for each variable
+formatSolution :: String -> [(String, Int)] -> String
+formatSolution time env = unlines (header : map line env)
+  where
+    header = "-- Generated: " ++ time
+    line (name, value) = name ++ " = " ++ show value ++ ";"
+
+-- write the solution to solution_<time>.out
+saveSolution :: [(String, Int)] -> IO ()
+saveSolution env = do
+    time <- getTime
+    writeFile ("solution_" ++ time ++ ".out") (formatSolution time env)
+
 -- --------------------------------------------------------------------------------
 -- | Entry point – launches Scotty web server and defines API routes
 main :: IO ()
@@ -30,6 +45,7 @@ main =
     newQSemN 1 >>= \_ -> scotty 3000 $ do
         post "/api/minizinc" $ do
             modelText <- formParam "model" :: ActionM Text
+            saveText <- formParam "save" :: ActionM Text
 
             liftIO $ putStrLn (unpack modelText)
 
@@ -40,5 +56,7 @@ main =
                     case solveProblem model of
                         Nothing ->
                             jsonResponse [("result", "No solution")]
-                        Just env ->
+                        Just env -> do
+                            when (saveText == "true") $
+                                liftIO (saveSolution env)
                             jsonResponse (map (second show) env)
