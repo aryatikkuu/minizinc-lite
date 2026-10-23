@@ -13,22 +13,23 @@ module Assignment
     ) where
 
 import Control.Applicative ((<|>), many)
+import Data.Either (partitionEithers)
 import Data.Maybe (catMaybes, listToMaybe)
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 
 import Instances (Parser)
 import Parser
-    ( int, string, digit, alpha, is, stringTok, tok, charTok, sepBy, commaTok
+    ( int, digit, alpha, is, stringTok, tok, charTok, sepBy, commaTok
     , eof, spaces )
 import Control.Monad (guard)
 
--- AI statement: I wrote this code and used 
+-- AI statement: I wrote this code and used
 -- Claude (Anthropic) as a tutor when clueless.
 -- Parts marked "AI assisted" were written with its help.
 
---------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 -- AST
---------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 
 type Identifier = String
 
@@ -102,9 +103,9 @@ data SolverGoal
     | Minimize Expr
     deriving (Eq, Show)
 
---------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 -- Parser
---------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 
 -- Names and numbers
 
@@ -119,7 +120,7 @@ identifier = do
 range :: Parser Domain
 range = do
     low <- signed
-    _ <- string ".."
+    _ <- stringTok ".."
     high <- signed
     pure (Range low high)
 
@@ -279,7 +280,7 @@ varDecl = do
     _ <- stringTok "var"
     domain <- tok (range <|> set)
     _ <- charTok ':'
-    name <- identifier
+    name <- tok identifier
     _ <- charTok ';'
     pure (VariableDeclaration name domain)
 
@@ -296,7 +297,7 @@ arrayDecl = do
     _ <- stringTok "var"
     domain <- tok (range <|> set)
     _ <- charTok ':'
-    name <- identifier
+    name <- tok identifier
     _ <- charTok ';'
     pure (ArrayDeclaration name len domain)
 
@@ -387,13 +388,17 @@ solve = do
 
 -- Whole program
 
--- vars, then constraints, then solve, then nothing else
+-- "var 1..3: x;", "int: n = 3;" or "array[1..n] of var 1..n: q;"
+declaration :: Parser Declaration
+declaration = varDecl <|> constDecl <|> arrayDecl
+
+-- declarations and constraints in any order, then solve, then nothing else
 miniZincParser :: Parser ADT
 miniZincParser = do
     _ <- spaces
-    -- many = zero or more
-    parsedDecls <- many (varDecl <|> constDecl <|> arrayDecl)
-    parsedConstraints <- many constraint
+    -- many = zero or more, Left = declaration, Right = constraint
+    statements <- many (Left <$> declaration <|> Right <$> constraint)
+    let (parsedDecls, parsedConstraints) = partitionEithers statements
     parsedGoal <- solve
     eof
 
@@ -402,14 +407,14 @@ miniZincParser = do
     let names = map declName parsedDecls
     -- no name declared twice
     guard (allDiff names)
-    -- rules and goal only use declared names
-    guard (all (ruleOk names) parsedConstraints)
+    -- rules only use names declared above them, goal uses declared names
+    guard (declaredFirst [] statements)
     guard (goalOk names parsedGoal)
     pure (ADT parsedDecls parsedConstraints parsedGoal)
 
---------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 -- Solver
---------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 
 type Binding = (Identifier, Int)
 
@@ -574,9 +579,12 @@ evalConstraint p (AllDifferent items)
     | otherwise = allDiff <$> sequence values
   where
     values = itemValues p items
--- every rule must hold
-evalConstraint p (All rules) =
-    and <$> sequence (evalEach evalConstraint p rules)
+-- every rule must hold, so one known false rule breaks it straight away
+evalConstraint p (All rules)
+    | Just False `elem` results = Just False
+    | otherwise = and <$> sequence results
+  where
+    results = evalEach evalConstraint p rules
 -- at least one rule must hold
 evalConstraint p (Any rules) =
     or <$> sequence (evalEach evalConstraint p rules)
@@ -695,6 +703,14 @@ ruleOk names (Compare _ a b) = exprOk names a && exprOk names b
 ruleOk names (AllDifferent items) = itemsOk exprOk names items
 ruleOk names (All rules) = itemsOk ruleOk names rules
 ruleOk names (Any rules) = itemsOk ruleOk names rules
+
+-- each rule only uses names declared above it
+declaredFirst :: [Identifier] -> [Either Declaration Constraint] -> Bool
+declaredFirst _ [] = True
+declaredFirst names (Left decl : rest) =
+    declaredFirst (declName decl : names) rest
+declaredFirst names (Right nextRule : rest) =
+    ruleOk names nextRule && declaredFirst names rest
 
 -- every name in maximize/minimize is declared
 goalOk :: [Identifier] -> SolverGoal -> Bool

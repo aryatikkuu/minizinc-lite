@@ -38,7 +38,7 @@ saveSolution env = do
     time <- getTime
     writeFile ("solution_" ++ time ++ ".out") (formatSolution time env)
 
--- --------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
 -- | Entry point – launches Scotty web server and defines API routes
 main :: IO ()
 main =
