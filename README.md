@@ -1,64 +1,13 @@
----
-title: Assignment 2 - Minzinc-Lite
-author: FIT2102 Programming Paradigms
-margin: 1inch
----
+# MiniZinc-Lite
 
-Please do not change the names of the functions defined in the Assignment.hs file. You may (and are highly encouraged) to implement your parsers **alongside** these pre-defined functions.
+A small constraint solver written in **Haskell**. You describe a puzzle
+(variables, rules and a goal) in a cut-down version of the
+[MiniZinc](https://www.minizinc.org/) language, and the solver finds an
+answer. A **TypeScript + RxJS** web page lets you type models and see
+solutions live.
 
-## Running the Code
-
-```
-$ stack test
-```
-
-This will generate the output files using the sample input MiniZinc files, by running your code.
-
-All example MiniZinc files are stored within `examples/inputs` and the output of your parser will be saved in `examples/output`.
-
-## Running the Interactive Page
-
-In the Haskell folder run:
-
-```
-$ stack run
-```
-
-In a separate terminal, in the javascript folder run:
-
-```
-$ npm i
-$ npm run dev
-```
-
-You can type in to the LHS of the webpage and inspect the generated solution.
-
-## Part E: Extensions
-
-### 1. Faster solving: macros fail early on partial assignments
-
-The solver already checks every constraint after each variable is picked
-(`noneBroken` in `search`). On top of that, macros don't wait for all of
-their values before failing:
-
-- **`allDifferent`** (`evalConstraint p (AllDifferent items)`): if two of the
-  values that are already known are equal, it is `Just False` straight away,
-  even while other values are still unknown. `itemValues` gives one
-  `Maybe Int` per item, so `catMaybes` keeps only the known ones.
-- **`all`** (`evalConstraint p (All rules)`): if any rule is already
-  `Just False`, the whole `all` is `Just False` straight away.
-
-`any` is not cut early, because it can only be false once every rule is known.
-
-**Why it matters:** in N-Queens, `allDifferent(i in 1..n)(q[i] + i)` used to
-wait until all 8 queens were placed. Now two queens on the same diagonal are
-rejected as soon as the second one is placed, so whole branches of the search
-are skipped.
-
-**Result:** the provided 8-queens model with `solve minimize q[1];` went
-from not finishing to solving in under a second.
-
-Try it on the web page:
+Built in pure functional style: parser combinators, `Maybe`/`Either` for
+failure, and lazy backtracking search with the list monad.
 
 ```
 int: n = 8;
@@ -69,13 +18,88 @@ constraint allDifferent(i in 1..n)(q[i] - i);
 solve minimize q[1];
 ```
 
-### 2. More flexible parsing
+```json
+{"q[1]":"1","q[2]":"5","q[3]":"8","q[4]":"6","q[5]":"3","q[6]":"7","q[7]":"2","q[8]":"4"}
+```
 
-- **Any statement order:** declarations and constraints can be mixed, e.g.
-  `var 1..3: x; constraint x > 1; var 1..3: y; solve satisfy;`.
-  `miniZincParser` reads each statement as `Left` (declaration) or `Right`
-  (constraint) and splits them with `partitionEithers`. `declaredFirst`
-  still checks every rule only uses names declared above it.
-- **Expressions in ranges:** bounds can be expressions of constants and loop
-  variables, e.g. `all(i in 1..n-1)(q[i] < q[i+1])` or nested generators
-  like `all(i in 1..n)(all(j in i+1..n)(q[i] != q[j]))`.
+*8-Queens: no two queens share a column or diagonal. Solves in under a
+second.*
+
+## What it supports
+
+| Feature | Example |
+|---|---|
+| Constants | `int: n = 3;` |
+| Variables with ranges or sets | `var 1..n: x;`, `var {1, 3, 5}: y;` |
+| Arrays | `array[1..n] of var 1..9: q;` |
+| Arithmetic with correct precedence | `x + 2 * y ^ 2 - -z / 3` |
+| Comparisons | `x != y`, `a <= b`, `c > d` |
+| Macros with generators | `all(i in 1..n-1)(q[i] < q[i+1])` |
+| | `any(...)`, `allDifferent(...)`, `sum`/`min`/`max(...)` |
+| Goals | `solve satisfy;`, `solve maximize x - y;`, `solve minimize q[1];` |
+| Any statement order | declarations and constraints can be mixed |
+| Validation | undeclared names, duplicates and empty domains are rejected |
+
+## How it works
+
+```
+model text ──► parser ──► ADT ──► search ──► best answer ──► JSON
+              (Parser a)          (list monad)
+```
+
+**1. Parsing (`Haskell/src/Assignment.hs`)**
+
+- Built from small parser combinators (`tok`, `charTok`, `<|>`, `many`),
+  combined with `do` notation.
+- Left-associative operators use `chain` (a `foldl`), and `^` is
+  right-associative. Precedence comes from layering the parsers.
+- Each statement parses as `Left` (declaration) or `Right` (constraint) and
+  is split with `partitionEithers`, so statements can come in any order.
+  Checks then make sure every name is declared before it is used.
+
+**2. Solving**
+
+- Constraints evaluate to `Maybe Bool`. `Nothing` means "not decided yet",
+  because some variables have no value so far.
+- The search picks one variable at a time, and after each pick it drops any
+  branch where a rule is already `Just False`.
+- Macros fail early. `allDifferent` rejects a repeat among the values it
+  already knows, and `all` fails as soon as one rule fails. This prunes
+  whole subtrees, which turned 8-Queens from not finishing into under a
+  second.
+- Laziness means `satisfy` stops at the first answer, and
+  `maximize`/`minimize` compare the scores of all valid answers.
+
+**3. Server and frontend**
+
+- `Haskell/app/Main.hs`: a Scotty server with one `POST` endpoint that
+  parses, solves and returns JSON. It can also save the solution to a
+  timestamped file.
+- `JS/src/main.ts`: an RxJS stream (`merge`, `scan`, `switchMap`) that sends
+  the model to the server when you click Run or Save and shows the answer.
+
+## Running it
+
+You need [Stack](https://docs.haskellstack.org/) and Node.js.
+
+```bash
+cd Haskell
+stack test    # runs the example models in examples/inputs
+stack run     # starts the solver server on port 3000
+```
+
+In a second terminal:
+
+```bash
+cd JS
+npm install
+npm run dev   # open http://localhost:5173
+```
+
+## Credits
+
+This was built for FIT2102 Programming Paradigms at Monash University
+(2026). The base parser combinator library (`Parser.hs`, `Instances.hs`),
+the test harness and the frontend skeleton came from the unit's teaching
+team. The MiniZinc-Lite parser, the solver, the save feature and the
+extensions are my own work.
